@@ -1,0 +1,15 @@
+## Interface: 16001, 16002
+## Title: Forever Raid Dice
+## Notes: Bank boss dice and watch shared d100 loot rolls.
+## Version: 1.9.0
+## SavedVariables: ForeverRaidDiceDB
+Libs\LibStub.lua
+Libs\CallbackHandler-1.0.lua
+Libs\ChatThrottleLib.lua
+Libs\AceComm-3.0.lua
+Libs\AceSerializer-3.0.lua
+Rules.lua
+GuildBank.lua
+Raid.lua
+BankTab.lua
+Board.lua
