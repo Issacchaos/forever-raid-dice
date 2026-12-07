@@ -72,6 +72,10 @@ local rollsTab=button(board,"Raid Rolls",201,18,98,function() selectTab(false) e
 local bankTab=button(board,"Guild Bank",305,18,106,function() selectTab(true) end)
 selectTab=function(toBank)
     showingBank=toBank
+    if toBank and ns.bankRaidId==nil and ns.knownRaids then
+        local id=ns.view and ns.view.raidId or ns.currentRaid()
+        if id and ns.knownRaids()[id] then ns.bankRaidId=id end
+    end
     visible(rollPane,not toBank)
     visible(bankPane,toBank)
     enabled(rollsTab,toBank)
@@ -124,8 +128,8 @@ for i=1,pageSize do
     row:SetPoint("TOPLEFT",16,-(172+(i-1)*45))
     row:SetSize(648,43)
     box(row,0,0,648,43,.064,.10,.112)
-    row.name=label(row,10,2,174,22,14,white)
-    row.subtitle=label(row,10,23,180,16,11,muted)
+    row.name=label(row,10,2,155,22,14,white)
+    row.subtitle=label(row,10,23,155,16,11,muted)
     row.best=label(row,568,4,65,33,21,gold,"RIGHT")
     row.prevDice=button(row,"<",167,8,24,function() pageDice(row,-perLine) end)
     row.nextDice=button(row,">",535,8,24,function() pageDice(row,perLine) end)
@@ -388,7 +392,10 @@ local function drawRow(row,line)
             if moving then shown=(math.floor(elapsed*24)*17+j*23+index)%100+1
             elseif hidden then shown="·" end
             local tint=(moving or hidden) and muted or ((value==best and not batch.tie) and gold or mint)
-            d.face:SetVertexColor(unpack(tint))
+            local id=state().raidId
+            if id and not hidden then d.face:SetVertexColor(ns.raidColor(id))
+            else d.face:SetVertexColor(unpack(tint)) end
+            d.number:SetTextColor(unpack(id and value==best and not moving and not hidden and not batch.tie and gold or white))
             d.face:SetRotation(angle)
             d.number:SetText(shown)
         end
@@ -467,8 +474,10 @@ function ns.refresh(change)
     local v=state()
     local r=v and v.round
     if showingBank then
-        bankLabel:SetText(ns.guildName or "Guild Bank")
-        local n=ns.guildFunds or 0
+        local raid=ns.knownRaids and ns.knownRaids()[ns.bankRaidId]
+        bankLabel:SetText((ns.guildName or "Guild Bank").."  ·  "..(raid or "General").." dice")
+        walletLabel:SetTextColor(ns.raidColor(ns.bankRaidId))
+        local n=ns.guildFundsFor and ns.guildFundsFor(ns.bankRaidId) or ns.guildFunds or 0
         walletLabel:SetText(n..(n==1 and " die saved" or " dice saved"))
         ns.refreshGuildTab()
         return
@@ -480,8 +489,10 @@ function ns.refresh(change)
     local canPlay=mine and not r.closed and not pending
     local guildName=v and v.guildName or (not v and ns.guildName)
     local owner=guildName and (guildName.." guild bank") or "Raid bank"
-    bankLabel:SetText(demo and "Practice bank" or practice and "Test mode  ·  practice dice" or
-        (owner..(ns.leader and ("  ·  "..ns.leader) or "")))
+    local currency=v and v.raidName
+    bankLabel:SetText(demo and "Practice bank" or practice and ("Test mode  ·  "..(currency or "practice").." dice") or
+        (owner.."  ·  "..(currency or "General").." dice"))
+    walletLabel:SetTextColor(ns.raidColor(v and v.raidId))
     walletLabel:SetText(funds..(funds==1 and " die saved" or " dice saved"))
     itemLabel:SetText(r and r.item or "Waiting for a drop")
     if not r then

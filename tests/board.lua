@@ -40,6 +40,7 @@ hooksecurefunc=function(name,fn,method)
     if method then assert(name==ChatFrameUtil); hooks[fn]=method else hooks[name]=fn end
 end
 assert(loadfile("ForeverRaidDice/Rules.lua"))("ForeverRaidDice",ns)
+assert(loadfile("ForeverRaidDice/RaidDice.lua"))("ForeverRaidDice",ns)
 assert(loadfile("ForeverRaidDice/BankTab.lua"))("ForeverRaidDice",ns)
 assert(loadfile("ForeverRaidDice/Board.lua"))("ForeverRaidDice",ns)
 SlashCmdList.FOREVERRAIDDICE("demo")
@@ -346,3 +347,22 @@ ns.refresh("close")
 settle(2)
 assert(boardRows[1].name.text=="Zed" and boardRows[1].best.text=="99" and not boardRows[3]:IsVisible())
 print("PASS live leader changes, one row per raider, horizontal dice history and tiebreak winner")
+
+ns.view.raidId,ns.view.raidName=409,"Molten Core"
+ns.knownRaids=function() return {[409]="Molten Core",[469]="Blackwing Lair"} end
+ns.guildFundsFor=function(id) return id==409 and 7 or 3 end
+ns.refresh()
+local named=false
+for _,w in ipairs(widgets) do
+    if w:IsVisible() and w.text:find("Molten Core dice",1,true) then named=true end
+end
+assert(named)
+click("Guild Bank")
+click("Balances")
+assert(findText("Molten Core dice") and findText("7 dice saved"))
+click("›")
+assert(findText("Blackwing Lair dice") and findText("3 dice saved"))
+local first={ns.raidColor(409)}
+local other={ns.raidColor(469)}
+assert(first[1]~=other[1] or first[2]~=other[2] or first[3]~=other[3])
+print("PASS colored raid labels, current wallet and guild bank currency selection")

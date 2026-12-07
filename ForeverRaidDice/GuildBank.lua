@@ -130,6 +130,8 @@ local function newestFirst(a,b)
     return (a.player or "")<(b.player or "")
 end
 
+Guild.newestFirst=newestFirst
+
 function Guild:adjustments(officer,player)
     if not self.adjustmentRows then
         local rows={}

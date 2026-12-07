@@ -25,6 +25,14 @@ For a quick solo demonstration with a preset item and two simulated raiders, use
 
 ## Shared guild balances
 
+### Raid dice
+
+Version 1.11 assigns a separate currency to each raid instance. A credited boss awards one die per eligible player. Molten Core awards red dice, Blackwing Lair awards violet dice, and other raids have their own colors. The client’s raid map ID identifies the wallet across difficulties, lockouts, localized names, and guild raid leaders. A drop uses the currency of the raid where the banker opened it, including rerolls after the banker zones or reloads.
+
+In **Guild Bank → Balances**, use the arrows next to the currency name to browse discovered raids and **General**. Balances, character activity, and officer adjustments use the displayed currency. **Guild history** includes all currencies and identifies the raid on each raid entry. Solo tests outside a raid can preview the selected raid’s color with disposable practice dice.
+
+Balances and records from before 1.11 stay in **General**. Boss credits and drops outside a raid also use General. Everyone rolling on raid-specific drops should install 1.11 or later.
+
 Each character has a balance in the hosting guild's bank. The guild name appears above the roll board. Type **/frd** outside a raid to see your own balance in your guild's latest local copy. Guest raiders earn and spend in the host guild's bank during that raid. Different guilds have separate ledgers.
 
 Guildmates running version 1.1 or later exchange earnings and spends in the background, including while outside a raid. A new leader can use their saved copy or catch up from any online guildmate with a current copy. The previous leader can be offline. Two groups can run separate drops at the same time and contribute to the same ledger.

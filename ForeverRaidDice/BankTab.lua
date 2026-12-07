@@ -52,7 +52,7 @@ local function createBalances(parent,ui)
     reason:SetMaxBytes(200)
     local feedback=ui.label(dialog,16,136,407,37,12,muted)
     feedback:SetWordWrap(true)
-    local recipient,draftScope
+    local recipient,draftScope,draftRaid
     local function dismiss()
         recipient,draftScope=nil,nil
         quantity:ClearFocus()
@@ -63,7 +63,8 @@ local function createBalances(parent,ui)
         if not recipient then return end
         local n=tonumber(quantity:GetText():match("^%s*(%d+)%s*$") or "")
         if not n or n<1 then feedback:SetText("Enter a positive whole number of dice."); return end
-        local ok,err=ns.adjustDice(recipient,n*sign,reason:GetText(),draftScope)
+        if draftRaid~=ns.bankRaidId then dismiss(); return end
+        local ok,err=ns.adjustDice(recipient,n*sign,reason:GetText(),draftScope,draftRaid)
         if not ok then feedback:SetText(err); return end
         dismiss()
         historyPage=1
@@ -76,11 +77,13 @@ local function createBalances(parent,ui)
     panel:SetScript("OnHide",dismiss)
     local adjust=ui.button(panel,"Adjust dice",524,36,112,function()
         if not selected or not ns.canAdjustDice or not ns.canAdjustDice() then return end
-        recipient,draftScope=selected,ns.guildScope
+        recipient,draftScope,draftRaid=selected,ns.guildScope,ns.bankRaidId
         heading:SetText("Adjust dice for "..recipient)
         quantity:SetText("")
         reason:SetText("")
-        feedback:SetText("The player’s history will show your character and reason.")
+        local name=draftRaid and ns.knownRaids and ns.knownRaids()[draftRaid]
+        feedback:SetText(name and ("Adjusting "..name.." dice. Your character and reason will be recorded.")
+            or "The player’s history will show your character and reason.")
         dialog:Show()
         quantity:SetFocus()
     end)
@@ -169,7 +172,7 @@ local function createBalances(parent,ui)
         who:SetText(selected or (ns.guildName or "Guild Bank"))
         local allowed=selected and ns.canAdjustDice and ns.canAdjustDice()
         ui.visible(adjust,allowed)
-        if recipient and (not allowed or recipient~=selected or draftScope~=ns.guildScope) then dismiss() end
+        if recipient and (not allowed or recipient~=selected or draftScope~=ns.guildScope or draftRaid~=ns.bankRaidId) then dismiss() end
         balance:SetText(selected and (funds[selected]..(funds[selected]==1 and " die" or " dice")) or "")
         summary:SetText((ns.guildSyncing or ns.historySyncing) and "Syncing guild records…" or "Dice activity  ·  newest first")
         local rows,remainder={},0
@@ -246,7 +249,7 @@ local function createDropDetails(parent,ui,back)
     local function display(entry,round,firstPage)
         lines={}
         if firstPage then page=1 end
-        title:SetText(entry.label)
+        title:SetText(entry.raidName and (entry.raidName.."  ·  "..entry.label) or entry.label)
         if not round then
             outcome:SetText(entry.dropStream and "Waiting for the banker’s final results to sync."
                 or "Individual dice and the winner were not saved for this entry.")
@@ -369,6 +372,7 @@ local function createGuildHistory(parent,ui)
                 if e.actor then GameTooltip:AddLine("By "..e.actor,1,.8,.4) end
                 GameTooltip:AddLine((e.label:gsub("|","||")),1,1,1,true)
             end
+            if e.raidName then GameTooltip:AddLine(e.raidName.." dice",ns.raidColor(e.raidId)) end
             GameTooltip:Show()
         end)
         row:SetScript("OnLeave",function() GameTooltip:Hide() end)
@@ -414,7 +418,9 @@ local function createGuildHistory(parent,ui)
                 row.amount:SetText(e.amount and string.format("%+d",e.amount) or "—")
                 row.amount:SetTextColor(unpack(not e.amount and ui.muted or (e.amount>0 and ui.mint or ui.gold)))
                 row.when:SetText(date("%Y-%m-%d %H:%M",e.at))
-                row.subject:SetText(e.kind=="adjust" and (e.label:gsub("|","||")) or e.label)
+                local subject=e.kind=="adjust" and (e.label:gsub("|","||")) or e.label
+                row.subject:SetText(e.raidName and (e.raidName.."  ·  "..subject) or subject)
+                row.activityType:SetTextColor(unpack(e.raidId and {ns.raidColor(e.raidId)} or ui.white))
             end
         end
     end
@@ -432,7 +438,30 @@ function ns.createBankTab(parent,ui)
     local choose
     local balancesTab=ui.button(root,"Balances",0,0,110,function() choose(false) end)
     local historyTab=ui.button(root,"Guild history",116,0,130,function() choose(true) end)
+    local function cycle(dir)
+        local raids=ns.knownRaids()
+        local ids={0}
+        for id in pairs(raids) do ids[#ids+1]=id end
+        table.sort(ids)
+        local current=ns.bankRaidId or 0
+        for i,id in ipairs(ids) do
+            if id==current then ns.bankRaidId=ids[(i-1+dir)%#ids+1]; break end
+        end
+        ns.refresh()
+    end
+    local previous=ui.button(root,"‹",283,0,33,function() cycle(-1) end)
+    local currency=ui.label(root,320,0,287,26,14,ui.mint,"CENTER")
+    local following=ui.button(root,"›",612,0,33,function() cycle(1) end)
     local function draw()
+        local raids=ns.knownRaids and ns.knownRaids() or {}
+        local available=not showingHistory and next(raids)~=nil
+        ui.visible(previous,available)
+        ui.visible(following,available)
+        ui.visible(currency,available)
+        if available then
+            currency:SetText((raids[ns.bankRaidId] or "General").." dice")
+            currency:SetTextColor(ns.raidColor(ns.bankRaidId))
+        end
         if showingHistory then drawHistory() else drawBalances() end
     end
     choose=function(showHistory)

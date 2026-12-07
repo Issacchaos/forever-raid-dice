@@ -2,6 +2,8 @@
 
 A WoW Forever raid addon where players earn dice from bosses and spend them on loot. Everyone sees the d100 rolls. A paid reroll keeps the player's best result, and guild balances carry over when another raid leader hosts.
 
+Each raid has its own dice color and balance. For example, Molten Core awards red dice and Blackwing Lair awards violet dice. Each raid's dice carry over to future runs of that raid. The board ranks raiders by their best revealed roll and keeps each player's dice together on one line.
+
 ![Raid Rolls board showing animated d100 rolls](RaidDice-preview.gif)
 
 ## Install

@@ -57,6 +57,7 @@ local function client(name,saved)
     loadLua("Libs/AceComm-3.0.lua")
     loadLua("Rules.lua")
     loadLua("GuildBank.lua")
+    loadLua("RaidDice.lua")
     loadLua("Raid.lua")
     clients[name.."-Realm"]={ns=ns,frame=frame,env=env,receiver=receiver}
     frame:OnEvent("PLAYER_LOGIN")
@@ -364,3 +365,80 @@ pump()
 local none=assert(lateReader.dropResult(lateReader.guildHistory()[1]))
 assert(not none.winner and none.players["Dia-Realm"].passed and #none.players[who].rolls==0)
 print("PASS exact drop drilldown, archived dice, repeated items, offline relay and no-winner result")
+
+local raidID,raidName=409,"Molten Core"
+local function instance() return raidName,"raid",1,"Normal",40,nil,nil,raidID end
+clients,guilds={},{}
+groups={Dia={"Dia","Ben"},Ben={"Dia","Ben"}}
+ranks.Dia=0
+nextHost,nextGuest,lateReader=client("Dia"),client("Ben"),client("Reader")
+assert(nextHost.start() and nextHost.award("Legacy world boss"))
+clients["Dia-Realm"].env.GetInstanceInfo=instance
+clients[who].env.GetInstanceInfo=instance
+assert(nextHost.award("Garr",4501))
+assert(nextHost.open("Fire ring"))
+pump()
+assert(nextHost.view.raidId==409 and nextGuest.view.raidName=="Molten Core","the drop must use its raid wallet")
+assert(nextGuest.view.wallet[who]==1 and nextGuest.submit(1))
+pump()
+assert(nextHost.finish())
+raidID,raidName=469,"Blackwing Lair"
+assert(nextHost.open("Dragon ring"))
+pump()
+assert(nextGuest.view.wallet[who]==0 and not nextGuest.submit(1))
+assert(nextHost.award("Razorgore",4502))
+pump()
+assert(nextGuest.view.wallet[who]==1)
+assert(nextHost.finish())
+raidID,raidName=409,"Molten Core"
+assert(nextHost.open("Another fire ring"))
+pump()
+assert(nextGuest.view.wallet[who]==0)
+assert(nextHost.finish())
+for i=1,4 do pump() end
+local raidHistory=lateReader.guildHistory()
+local kindsByRaid={}
+for _,e in ipairs(raidHistory) do
+    if e.raidId then
+        kindsByRaid[e.raidId..e.kind]=true
+        if e.kind=="result" then assert(lateReader.dropResult(e).item==e.label) end
+    end
+end
+assert(kindsByRaid["409boss"] and kindsByRaid["409roll"] and kindsByRaid["469boss"])
+assert(nextHost.guildDirectory(469)[who]==1 and nextHost.guildDirectory(409)[who]==0)
+assert(nextHost.adjustDice(who,2,"Standby in Blackwing Lair",nextHost.guildScope,469))
+pump()
+assert(lateReader.guildDirectory(469)[who]==3 and lateReader.guildDirectory(409)[who]==0)
+assert(nextGuest.guildDirectory(0)[who]==nextGuest.guildFunds)
+print("PASS separate raid wallets, tagged credits, scoped spends, raid officer adjustments, replicated history and results")
+raidID,raidName=469,"Blackwing Lair"
+assert(nextHost.open("Pinned to Blackwing"))
+local savedHost=clients["Dia-Realm"].env.ForeverRaidDiceDB
+nextHost=client("Dia",savedHost)
+clients["Dia-Realm"].env.GetInstanceInfo=instance
+raidID,raidName=409,"Molten Core"
+assert(nextHost.start() and nextHost.view.raidId==469 and nextHost.view.round.item=="Pinned to Blackwing")
+assert(nextHost.award("Geddon",4511))
+pump()
+assert(nextGuest.view.raidId==469 and nextGuest.view.wallet[who]==3)
+assert(nextGuest.submit(2))
+pump()
+assert(nextHost.finish())
+for i=1,4 do pump() end
+local seed=clients["Reader-Realm"].env.ForeverRaidDiceDB
+clients={}
+groups={New={"New","Ben"},Ben={"New","Ben"}}
+client("Reader",seed)
+local newHost=client("New")
+clients["New-Realm"].env.GetInstanceInfo=instance
+local newGuest=client("Ben")
+assert(newHost.start())
+for i=1,8 do pump() end
+assert(newHost.guildDirectory(469)[who]==1 and newHost.guildDirectory(409)[who]==1)
+assert(newHost.open("New lockout") and newHost.view.wallet[who]==1)
+pump()
+assert(newGuest.submit(1))
+pump()
+assert(newHost.view.wallet[who]==0 and newHost.guildDirectory(469)[who]==1)
+assert(newHost.guildDirectory(0)[who]==1)
+print("PASS raid drop pinned through reload and zoning, late discovery and new leader across lockouts")

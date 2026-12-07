@@ -5,7 +5,7 @@ local comm, serializer = LibStub("AceComm-3.0"), LibStub("AceSerializer-3.0")
 comm:Embed(ns)
 local events = CreateFrame("Frame")
 local members, leader, bank, bankKey, snapshotDue, nextCheck = {}, nil, nil, nil, nil, 0
-local guild,guildRosterNames
+local guild,raidBooks,guildRosterNames
 local practiceHost, practiceDue, dismissedTest, testSerial = nil,nil,nil,0
 local startingPracticeDice=10
 
@@ -107,6 +107,10 @@ function ns.startTest(item)
     testSerial=testSerial+1
     test.key=table.concat({"test",ns.me,time(),testSerial,math.random(1,999999)},"/")
     test.route=channel()
+    test.raidId,test.raidName=ns.currentRaid()
+    if not test.route and not test.raidId and raidBooks and raidBooks.names[ns.bankRaidId] then
+        test.raidId,test.raidName=ns.bankRaidId,raidBooks.names[ns.bankRaidId]
+    end
     for name in pairs(players) do test.wallet[name]=startingPracticeDice end
     ns.practice,practiceHost,ns.testPending=test,true,nil
     publishTest("testOpen")
@@ -176,6 +180,7 @@ local function snapshot()
         for name in pairs(bank.round.players) do wallet[name] = bank.wallet[name] or 0 end
     end
     return {key=bankKey, scope=guild and guild.scope, guildName=ns.guildName, wallet=wallet,
+        raidId=bank.raidId,raidName=bank.raidName,
         round=bank.round, lastBoss=bank.lastBoss, revision=bank.revision}
 end
 
@@ -191,7 +196,8 @@ local function guildChanged()
         -- Keep the drop revision independent from the guild's writer revisions.
         -- Only an actual balance change invalidates the current board snapshot.
         local dirty=false
-        for name,n in pairs(guild.cash) do
+        local book=raidBooks.get(bank.raidId)
+        for name,n in pairs(book.cash) do
             if (bank.wallet[name] or 0)~=n then bank.wallet[name]=n; dirty=true end
         end
         if dirty then bank.revision=bank.revision+1; publish("wallet"); return end
@@ -235,16 +241,18 @@ local function refreshGuild()
     local scope,name=guildIdentity("player")
     if scope==(guild and guild.scope) then return end
     bank,bankKey,ns.hosting,ns.pending,ns.view,snapshotDue=nil,nil,false,nil,nil,nil
-    guild,ns.guildName,ns.guildFunds,ns.guildSyncing,ns.historySyncing=nil,name,nil,nil,nil
+    guild,raidBooks,ns.guildName,ns.guildFunds,ns.guildSyncing,ns.historySyncing=nil,nil,name,nil,nil,nil
+    ns.bankRaidId=nil
     ns.guildScope=scope
     guildRosterNames=nil
     nextCheck=0
     if scope then
-        guild=ns.GuildBank.new(ForeverRaidDiceDB,scope,ns.me,function(kind,payload)
+        raidBooks=ns.newRaidBooks(ForeverRaidDiceDB,scope,ns.me,function(kind,payload)
             if guildIdentity("player")==scope then
                 ns:SendCommMessage(guildPrefix,serializer:Serialize(scope,kind,payload),"GUILD")
             end
         end,guildChanged,officerPermission)
+        guild=raidBooks.general
         guild:import(ForeverRaidDiceDB[ns.me.."/"..name])
         ns.guildFunds=guild.cash[ns.me] or 0
         ns.guildSyncing=true
@@ -254,36 +262,56 @@ local function refreshGuild()
     refresh()
 end
 
+local function hostKey()
+    return ns.me.."/"..(guild and guild.scope or "(unguilded)")
+end
+
+local function sessionFor(id,name)
+    local db=ForeverRaidDiceDB
+    local key=hostKey()
+    if id then key=key.."/raid/"..id end
+    db.sessions=db.sessions or {}
+    local sessions=guild and db.sessions or db
+    local session=sessions[key]
+    if not session then
+        local legacy=guild and not id and db[ns.me.."/"..ns.guildName]
+        if legacy then
+            local _,copy=serializer:Deserialize(serializer:Serialize(legacy))
+            session=copy
+        else session=rules.bank() end
+        sessions[key]=session
+    end
+    session.raidId,session.raidName=id,name
+    if guild then
+        local book=raidBooks.get(id,name)
+        session.wallet={}
+        for player,n in pairs(book.cash) do session.wallet[player]=n end
+        if session.round and not session.round.closed then book:bindDrop(session.round) end
+    end
+    return session,key
+end
+
 function ns.start()
     roster()
     if not channel() or leader ~= ns.me then return nil, "The party or raid leader can start the bank." end
     refreshGuild()
     if ns.hosting then return true end
     if not guild and IsInGuild and IsInGuild() then return nil,"Waiting for your guild information." end
-    local db = ForeverRaidDiceDB
-    if guild then
-        bankKey=ns.me.."/"..guild.scope
-        db.sessions=db.sessions or {}
-        if not db.sessions[bankKey] then
-            local legacy=db[ns.me.."/"..ns.guildName]
-            local session=rules.bank()
-            if legacy then
-                local _,copy=serializer:Deserialize(serializer:Serialize(legacy))
-                session=copy
-            end
-            db.sessions[bankKey]=session
-        end
-        bank=db.sessions[bankKey]
-        if bank.round and not bank.round.closed then guild:bindDrop(bank.round) end
-        bank.wallet={}
-        for name,n in pairs(guild.cash) do bank.wallet[name]=n end
-        bank.revision=bank.revision+1
-        guild.warmUntil=GetTime()+1.5
-        guild:query()
+    local db=ForeverRaidDiceDB
+    db.openRaidDice=db.openRaidDice or {}
+    local pinned=db.openRaidDice[hostKey()]
+    local id,name=ns.currentRaid()
+    if pinned then id,name=pinned.id,pinned.name
     else
-        bankKey=ns.me.."/(unguilded)"
-        db[bankKey]=db[bankKey] or rules.bank()
-        bank=db[bankKey]
+        local general=sessionFor(nil)
+        if general.round and not general.round.closed then id,name=nil,nil end
+    end
+    bank,bankKey=sessionFor(id,name)
+    if guild then
+        local book=raidBooks.get(id)
+        book.warmUntil=GetTime()+1.5
+        book:query()
+        bank.revision=bank.revision+1
     end
     ns.hosting=true
     if bank.round and not bank.round.closed then ns.leaveTest() end
@@ -291,10 +319,12 @@ function ns.start()
     return true
 end
 
-function ns.guildDirectory()
+function ns.guildDirectory(id)
     local balances={}
     if not guild then return balances end
-    for name,amount in pairs(guild.cash) do balances[name]=amount end
+    local book=raidBooks.get(id or ns.bankRaidId)
+    if not book then return balances end
+    for name,amount in pairs(book.cash) do balances[name]=amount end
     balances[ns.me]=balances[ns.me] or 0
     if not guildRosterNames and GetNumGuildMembers and GetGuildRosterInfo then
         guildRosterNames={}
@@ -311,35 +341,54 @@ function ns.guildDirectory()
 end
 
 function ns.guildActivity(name)
-    if guild then return guild:activity(name) end
+    if guild then return raidBooks.get(ns.bankRaidId):activity(name) end
     return {},0
 end
 
 function ns.guildAdjustments(officer,player)
-    if guild then return guild:adjustments(officer,player) end
-    return {}
+    return ns.guildHistory(officer,player,true)
 end
 
 function ns.guildHistory(officer,player,adjustmentsOnly)
-    if guild then return guild:history(officer,player,adjustmentsOnly) end
-    return {}
+    if not guild then return {} end
+    if not next(raidBooks.names) then return guild:history(officer,player,adjustmentsOnly) end
+    local rows={}
+    for id,book in pairs(raidBooks.books) do
+        for _,e in ipairs(book:history(officer,player,adjustmentsOnly)) do
+            if id~=0 then e.raidId,e.raidName=id,raidBooks.names[id] end
+            rows[#rows+1]=e
+        end
+    end
+    table.sort(rows,ns.GuildBank.newestFirst)
+    return rows
 end
 
 function ns.dropResult(entry)
     if not guild or not entry.dropStream or not entry.dropSeq then return end
-    local archived=guild:dropResult(entry)
+    local book=raidBooks.get(entry.raidId)
+    local archived=book and book:dropResult(entry)
     if archived then return archived end
     local state=ns.view
-    local r=state and state.scope==guild.scope and state.round
+    local r=state and state.raidId==entry.raidId and state.scope==guild.scope and state.round
     if r and r.dropStream==entry.dropStream and r.dropSeq==entry.dropSeq then return r end
 end
 
-function ns.adjustDice(name,amount,reason,scope)
+function ns.adjustDice(name,amount,reason,scope,id)
     if not guild or scope~=guild.scope or guildIdentity("player")~=scope then
         return nil,"The guild changed. Open the adjustment again."
     end
-    if type(name)~="string" or ns.guildDirectory()[name]==nil then return nil,"Choose a player in this bank." end
-    return guild:adjust(name,amount,reason)
+    local book=raidBooks.get(id)
+    if not book or type(name)~="string" or ns.guildDirectory(id or 0)[name]==nil then return nil,"Choose a player in this bank." end
+    return book:adjust(name,amount,reason)
+end
+
+function ns.knownRaids()
+    return raidBooks and raidBooks.names or {}
+end
+
+function ns.guildFundsFor(id)
+    local book=raidBooks and raidBooks.get(id)
+    return book and book.cash[ns.me] or 0
 end
 
 function ns.requestGuildRoster()
@@ -352,19 +401,22 @@ function ns.award(boss, encounter)
     if not bank then return nil, "Start the leader's bank first." end
     roster()
     if not bank then return nil, "Group leadership changed." end
+    local id,name=ns.currentRaid()
+    local account,key=sessionFor(id,name)
+    if not bank.round or bank.round.closed then bank,bankKey=account,key end
     local now = time()
     local encounterKey = encounter and ("#encounter:" .. encounter)
-    if encounterKey and bank.kills[encounterKey] and now-bank.kills[encounterKey]<180 then
+    if encounterKey and account.kills[encounterKey] and now-account.kills[encounterKey]<180 then
         return nil, "That encounter was already credited."
     end
     local list=eligible()
-    local ok, err = rules.award(bank, boss or "", list, now)
-    if ok and encounterKey then bank.kills[encounterKey]=now end
+    local ok, err = rules.award(account, boss or "", list, now)
+    if ok and encounterKey then account.kills[encounterKey]=now end
     if ok then
         if guild then
             local changes={}
             for name in pairs(list) do changes[name]=1 end
-            guild:record(changes,"boss",boss)
+            raidBooks.get(id):record(changes,"boss",boss)
             ns.guildFunds=guild.cash[ns.me] or 0
         end
         publish("award")
@@ -376,10 +428,12 @@ function ns.open(item)
     if not bank then return nil, "Start the leader's bank first." end
     roster()
     if not bank then return nil, "Group leadership changed." end
+    if not bank.round or bank.round.closed then bank,bankKey=sessionFor(ns.currentRaid()) end
     local round, err = rules.open(bank, item, eligible())
     if round then
         ns.leaveTest()
-        if guild then guild:bindDrop(round) end
+        ForeverRaidDiceDB.openRaidDice[hostKey()]={id=bank.raidId,name=bank.raidName}
+        if guild then raidBooks.get(bank.raidId):bindDrop(round) end
         publish("open")
     end
     return round, err
@@ -389,7 +443,8 @@ function ns.finish()
     if not bank then return nil, "Only the hosting leader can finish a drop." end
     local ok, err = rules.close(bank, math.random)
     if ok then
-        if guild then guild:archiveDrop(bank.round) end
+        if guild then raidBooks.get(bank.raidId):archiveDrop(bank.round) end
+        ForeverRaidDiceDB.openRaidDice[hostKey()]=nil
         publish("close")
     end
     return ok, err
@@ -397,11 +452,13 @@ end
 
 local function spend(name, request)
     if request.key ~= bankKey or not members[name] then return nil, "Bank or group changed." end
+    if request.raidId~=bank.raidId then return nil,"Update Raid Dice to use this raid's dice." end
+    local book=guild and raidBooks.get(bank.raidId)
     if guild and type(request.count)=="number" and request.count>0 then
-        if not guild:ready() then return nil,"Guild balances are syncing. Try again shortly." end
+        if not book:ready() then return nil,"Guild balances are syncing. Try again shortly." end
         if (request.scope==guild.scope or guildIdentity(members[name])==guild.scope)
-            and not guild:agrees(name,request.proof) then
-            guild:query()
+            and not book:agrees(name,request.proof) then
+            book:query()
             return nil,"Your guild balance is syncing. Try again shortly."
         end
     end
@@ -410,12 +467,13 @@ local function spend(name, request)
     local receipt
     if guild and #values>0 then
         local kind=#bank.round.players[name].rolls==1 and "roll" or "reroll"
-        receipt=guild:record({[name]= -#values},kind,bank.round.item,bank.round)
+        receipt=book:record({[name]= -#values},kind,bank.round.item,bank.round)
         ns.guildFunds=guild.cash[ns.me] or 0
     end
     ns.view = snapshot()
     send("played", {key=bankKey, id=request.id, name=name, turn=request.turn,
-        values=values, revision=bank.revision,scope=guild and guild.scope,receipt=receipt})
+        values=values, revision=bank.revision,scope=guild and guild.scope,raidId=bank.raidId,
+        raidName=bank.raidName,receipt=not bank.raidId and receipt or nil,raidReceipt=bank.raidId and receipt})
     refresh("played")
     return true
 end
@@ -428,10 +486,11 @@ function ns.submit(count)
     if ns.pending then return nil, "Waiting for the leader to confirm." end
     if type(count) ~= "number" or count ~= math.floor(count) or count < 0 or
         count > (state.wallet[ns.me] or 0) then return nil, "Choose a count within your balance." end
-    local request = {key=state.key, id=round.id, turn=player.turn, count=count}
+    local request = {key=state.key, id=round.id, turn=player.turn, count=count,raidId=state.raidId}
     if count>0 and guild and state.scope==guild.scope then
-        if not guild:ready() then return nil,"Guild balances are syncing. Try again shortly." end
-        request.scope,request.proof=guild.scope,guild:proof(ns.me)
+        local book=raidBooks.get(state.raidId,state.raidName)
+        if not book or not book:ready() then return nil,"Guild balances are syncing. Try again shortly." end
+        request.scope,request.proof=guild.scope,book:proof(ns.me)
     end
     if bank then return spend(ns.me, request) end
     ns.pending = GetTime()
@@ -454,7 +513,7 @@ function ns:OnCommReceived(tag, bytes, distribution, sender)
         sender=nameKey(sender)
         if sender==ns.me then return end
         local ok,scope,kind,data=serializer:Deserialize(bytes)
-        if ok and scope==guild.scope and type(data)=="table" then guild:receive(kind,data,sender) end
+        if ok and scope==guild.scope and type(data)=="table" then raidBooks.receive(kind,data,sender) end
         return
     end
     if tag ~= prefix or distribution ~= channel() then return end
@@ -514,6 +573,7 @@ function ns:OnCommReceived(tag, bytes, distribution, sender)
         if old and data.key == old.key and data.revision < old.revision then return end
         local opened = data.round and (not old or old.key ~= data.key or not old.round or old.round.id ~= data.round.id)
         ns.view = data
+        if guild and data.scope==guild.scope then raidBooks.get(data.raidId,data.raidName) end
         if data.round and not data.round.closed and ns.practice then ns.leaveTest()
         elseif ns.practice then opened=false end
         if ns.pending and data.round then
@@ -523,9 +583,10 @@ function ns:OnCommReceived(tag, bytes, distribution, sender)
         end
         refresh(opened and "open" or "state")
     elseif kind == "played" then
-        if guild and data.scope==guild.scope and type(data.receipt)=="table"
-            and guildIdentity(members[sender])==guild.scope then
-            guild:receive("delta",data.receipt,sender)
+        local receipt=data.raidId and data.raidReceipt or data.receipt
+        if guild and data.scope==guild.scope and type(receipt)=="table" and guildIdentity(members[sender])==guild.scope then
+            local book=raidBooks.get(data.raidId,data.raidName)
+            if book then book:receive("delta",receipt,sender) end
         end
         if old and old.key == data.key and data.revision <= old.revision then return end
         if not old or old.key ~= data.key or old.revision+1 ~= data.revision then query(); return end
@@ -556,10 +617,13 @@ events:SetScript("OnUpdate", function()
         query()
     end
     if guild then
-        guild:tick()
-        local syncing=not guild:ready()
+        local syncing,historySyncing=false,false
+        for _,book in pairs(raidBooks.books) do
+            book:tick()
+            syncing=syncing or not book:ready()
+            historySyncing=historySyncing or next(book.historyTarget)~=nil
+        end
         if syncing~=ns.guildSyncing then ns.guildSyncing=syncing; refresh() end
-        local historySyncing=next(guild.historyTarget)~=nil
         if historySyncing~=ns.historySyncing then
             ns.historySyncing=historySyncing
             if ns.refreshGuildTab then ns.refreshGuildTab() end
@@ -588,12 +652,21 @@ events:SetScript("OnEvent", function(_, event, ...)
         refreshGuild()
     elseif event=="GUILD_ROSTER_UPDATE" then
         guildRosterNames=nil
-        if guild and guild.rankPending then guild.rankPending=nil; guild:query() end
+        if raidBooks then
+            for _,book in pairs(raidBooks.books) do
+                if book.rankPending then book.rankPending=nil; book:query() end
+            end
+        end
         if ns.refreshGuildTab then ns.refreshGuildTab() end
     elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
         roster()
         refreshGuild()
-        if bank then publish("roster") end
+        if bank then
+            if event=="PLAYER_ENTERING_WORLD" and (not bank.round or bank.round.closed) then
+                bank,bankKey=sessionFor(ns.currentRaid())
+            end
+            publish("roster")
+        end
     elseif bank then
         local encounter, boss, _, _, success = ...
         if event == "BOSS_KILL" or success == 1 then ns.award(boss, encounter) end
