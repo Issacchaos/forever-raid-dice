@@ -305,3 +305,44 @@ hooks.HandleModifiedItemClick(loot)
 frame:Show()
 assert(not findText("Confirm"))
 print("PASS Shift-click from roll board, replacement, live and test confirmation, chat priority and tab scope")
+
+local boardRows={}
+for _,w in ipairs(widgets) do if rawget(w,"dice") then boardRows[#boardRows+1]=w end end
+local function settle(n)
+    for _=1,n do frame.scripts.OnUpdate(frame,1.1) end
+end
+local function addScores(name,...)
+    local values={...}
+    local p=ns.view.round.players[name]
+    p.rolls[#p.rolls+1]=values
+    for _,value in ipairs(values) do p.best=math.max(p.best,value) end
+    ns.refresh("played")
+end
+local live=ns.Rules.bank()
+live.key="ranked"
+ns.view=live
+ns.Rules.open(live,"Ranked drop",{Ana=true,Zed=true})
+ns.refresh("open")
+addScores("Ana",62,20)
+addScores("Zed",71)
+settle(2)
+assert(boardRows[1].name.text=="Zed","current leader must be the first raider")
+addScores("Ana",99,4)
+settle(1)
+assert(boardRows[1].name.text=="Ana" and boardRows[1].best.text=="99")
+assert(not boardRows[3]:IsVisible(),"each raider must occupy exactly one row")
+assert(boardRows[1].dice[1].number.text=="62" and boardRows[1].dice[3].number.text=="99")
+addScores("Ana",1,2,3,4,5,6,7,8)
+settle(2)
+local top=boardRows[1]
+assert(top.dice[7].number.text=="8")
+top.prevDice.scripts.OnClick(top.prevDice)
+assert(top.dice[1].number.text=="62")
+addScores("Zed",99)
+settle(1)
+live.round.closed,live.round.winner=true,"Zed"
+live.round.ties={{Ana=1,Zed=100}}
+ns.refresh("close")
+settle(2)
+assert(boardRows[1].name.text=="Zed" and boardRows[1].best.text=="99" and not boardRows[3]:IsVisible())
+print("PASS live leader changes, one row per raider, horizontal dice history and tiebreak winner")

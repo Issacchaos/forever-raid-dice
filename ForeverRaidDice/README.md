@@ -59,7 +59,7 @@ Version 1.6 bankers archive the board when they finish a guild drop, including a
 
 ## Watching and reconnecting
 
-The board animates new rolls as the bank accepts them, moves to new rows when needed, and wraps large selections onto more rows. The mouse wheel and arrow buttons move through all results. **Replay** animates the displayed drop again locally for free. The next drop replaces the previous board. Balances carry forward.
+Each raider has one row for initial dice, paid rerolls, and free tiebreaks. The highest revealed best roll stays at the top, even when the board follows another raider’s animation. Equal best rolls share the lead until someone beats them or the drop closes and a tiebreak decides the winner. The arrows beside a long row browse its dice horizontally. Hover over a die to see which roll it belongs to. Use the mouse wheel or the bottom arrows to browse raiders. **Replay** animates the same results again locally for free.
 
 The group leader's addon generates the random results. Each client receives those same numbers over the party or raid addon channel. A returning client requests the current board from the banker. Wait for confirmation before retrying a spend. The bank checks the drop and the player's last accepted submission to handle duplicate requests.
 

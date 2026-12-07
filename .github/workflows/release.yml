@@ -1,0 +1,78 @@
+name: Release addon
+
+on:
+  push:
+    branches: [main]
+    paths: [ForeverRaidDice/ForeverRaidDice.toc]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-addon-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read the addon version at this commit
+        id: version
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          toc=ForeverRaidDice/ForeverRaidDice.toc
+          read_version() { sed -nE 's/^## Version: ([0-9]+\.[0-9]+\.[0-9]+)\r?$/\1/p'; }
+          version=$(read_version < "$toc")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a numeric major.minor.patch TOC version"; exit 1; }
+          tag="v$version"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "The pushed tag must match the TOC version ($tag)"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == branch && -n "$BEFORE" ]] && git cat-file -e "$BEFORE:$toc" 2>/dev/null; then
+            previous=$(git show "$BEFORE:$toc" | read_version)
+            if [[ "$previous" == "$version" ]]; then exit 0; fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Test and package the addon
+        if: steps.version.outputs.tag != ''
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y lua5.1
+          for suite in tests/*.lua; do lua5.1 "$suite"; done
+          git archive --format=zip -o "$RUNNER_TEMP/ForeverRaidDice.zip" HEAD ForeverRaidDice/
+          unzip -tq "$RUNNER_TEMP/ForeverRaidDice.zip"
+
+      - name: Publish the installable ZIP
+        if: steps.version.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            [[ "$(git rev-list -1 "refs/tags/$TAG")" == "$commit" ]] || { echo "$TAG already points to another commit"; exit 1; }
+          fi
+          zip="$RUNNER_TEMP/ForeverRaidDice.zip"
+          if release=$(gh release view "$TAG" --json isDraft,targetCommitish,assets); then
+            if [[ "$(jq -r .isDraft <<< "$release")" == false ]]; then
+              gh release download "$TAG" -p ForeverRaidDice.zip -D "$RUNNER_TEMP/published"
+              cmp "$zip" "$RUNNER_TEMP/published/ForeverRaidDice.zip"
+              exit 0
+            fi
+            [[ "$(jq -r .targetCommitish <<< "$release")" == "$commit" ]] || { echo "Draft belongs to a different commit"; exit 1; }
+          else
+            gh release create "$TAG" --draft --target "$commit" --title "Forever Raid Dice ${TAG#v}" --generate-notes
+          fi
+          gh release upload "$TAG" "$zip" --clobber
+          gh release edit "$TAG" --draft=false

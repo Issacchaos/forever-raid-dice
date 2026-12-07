@@ -13,3 +13,9 @@ Download **ForeverRaidDice.zip** from the [latest release](https://github.com/Is
 Type `/frd test`, Shift-click an item, and confirm the drop. In a solo test, enter **39** under **Sim raiders** to play alongside a full raid. Click **Add raiders** to watch each raider's initial roll and reroll.
 
 For a live raid, the group leader starts the bank with `/frd host`. Use `/frd bank` to see balances, boss credits, spending, officer adjustments, and past drop results. [Full addon guide](ForeverRaidDice/README.md)
+
+## Publish a version
+
+Update `## Version` in `ForeverRaidDice/ForeverRaidDice.toc` (for example, `1.10.1`) and push the change to `main`. GitHub Actions runs the Lua tests, builds **ForeverRaidDice.zip** from that commit, and publishes the matching release. A pushed `v1.10.1` tag also works when its version matches the TOC. To retry a failed release, rerun its workflow in **Actions**.
+
+Share the [latest addon ZIP](https://github.com/Issacchaos/forever-raid-dice/releases/latest/download/ForeverRaidDice.zip) with the guild. The link follows new releases automatically.

@@ -110,7 +110,15 @@ label(rollPane,599,146,52,22,11,muted,"RIGHT"):SetText("BEST")
 local pageSize, perLine=6,7
 local slots,lines,seen,waiting,queued={}, {}, {}, {}, {}
 local shownBest,byKey,displayNames={},{},{}
+local diceOffset,lastBatch={},{}
 local head,offset,active,elapsed,roundKey=1,0,nil,0,nil
+local paint
+local function pageDice(row,step)
+    local line=row.raider
+    if not line then return end
+    diceOffset[line.name]=math.max(0,math.min(#line.dice-perLine,(diceOffset[line.name] or 0)+step))
+    paint()
+end
 for i=1,pageSize do
     local row=CreateFrame("Frame",nil,rollPane)
     row:SetPoint("TOPLEFT",16,-(172+(i-1)*45))
@@ -119,6 +127,8 @@ for i=1,pageSize do
     row.name=label(row,10,2,174,22,14,white)
     row.subtitle=label(row,10,23,180,16,11,muted)
     row.best=label(row,568,4,65,33,21,gold,"RIGHT")
+    row.prevDice=button(row,"<",167,8,24,function() pageDice(row,-perLine) end)
+    row.nextDice=button(row,">",535,8,24,function() pageDice(row,perLine) end)
     row.dice={}
     for j=1,perLine do
         local x=193+(j-1)*49
@@ -127,6 +137,19 @@ for i=1,pageSize do
         face:SetSize(42,42)
         face:SetTexture("Interface\\AddOns\\ForeverRaidDice\\Die")
         row.dice[j]={face=face,number=label(row,x,1,42,39,13,white,"CENTER")}
+        local hover=CreateFrame("Frame",nil,row)
+        hover:SetPoint("TOPLEFT",x,-1)
+        hover:SetSize(42,42)
+        hover:EnableMouse(true)
+        hover:SetScript("OnEnter",function(self)
+            local die=row.raider and row.raider.dice[(diceOffset[row.raider.name] or 0)+j]
+            if die then
+                GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+                GameTooltip:SetText(die.batch.caption)
+                GameTooltip:Show()
+            end
+        end)
+        hover:SetScript("OnLeave",function() GameTooltip:Hide() end)
     end
     slots[i]=row
 end
@@ -134,9 +157,8 @@ local page=label(rollPane,23,446,127,24,12,muted)
 local function scroll(by)
     offset=math.max(0,math.min(math.max(0,#lines-pageSize),offset+by))
 end
-local paint
-button(rollPane,"<",446,446,35,function() scroll(-pageSize); paint() end)
-button(rollPane,">",484,446,35,function() scroll(pageSize); paint() end)
+button(rollPane,"<",446,446,35,function() scroll(1-pageSize); paint() end)
+button(rollPane,">",484,446,35,function() scroll(pageSize-1); paint() end)
 rollPane:EnableMouseWheel(true)
 rollPane:SetScript("OnMouseWheel",function(_,delta) scroll(-delta*2); paint() end)
 local replay
@@ -264,15 +286,32 @@ if hooksecurefunc then
     if SetItemRef then hooksecurefunc("SetItemRef",function(_,text) pickLinkedItem(text) end) end
 end
 
-local function addLine(name,sub,values,batch,first,tie)
-    local key=values and (name.."/"..batch.."/"..first)
-    local line={name=name,sub=sub,values=values,first=first or 1,key=key,tie=tie}
-    lines[#lines+1]=line
-    if key then byKey[key]=line end
-    if key and not seen[key] and not waiting[key] then
-        queued[#queued+1]=key
-        waiting[key]=true
+local function addBatch(line,caption,values,id,tie)
+    for first=1,#values,perLine do
+        local key=line.name.."/"..id.."/"..first
+        local batch={name=line.name,key=key,caption=caption,tie=tie,start=#line.dice+1,best=0}
+        byKey[key]=batch
+        for j=first,math.min(#values,first+perLine-1) do
+            line.dice[#line.dice+1]={value=values[j],batch=batch}
+            batch.best=math.max(batch.best,values[j])
+        end
+        batch.finish=#line.dice
+        if not seen[key] and not waiting[key] then
+            queued[#queued+1]=key
+            waiting[key]=true
+        end
     end
+end
+
+local function rankRaiders(r)
+    local winner=r.closed and not active and head>#queued and r.winner
+    table.sort(lines,function(a,b)
+        if a.name==b.name then return false end
+        if a.name==winner or b.name==winner then return a.name==winner end
+        local x,y=shownBest[a.name] or 0,shownBest[b.name] or 0
+        if x~=y then return x>y end
+        return a.order<b.order
+    end)
 end
 
 local function rebuild()
@@ -282,7 +321,7 @@ local function rebuild()
     local key=r and (v.key..":"..r.id)
     if key~=roundKey then
         roundKey,offset,seen,waiting,queued,head,active=key,0,{},{},{},1,nil
-        shownBest={}
+        shownBest,diceOffset,lastBatch={},{},{}
     end
     if not r then return end
     local names,counts={},{}
@@ -296,50 +335,59 @@ local function rebuild()
             return (r.players[a].simIndex or 0)<(r.players[b].simIndex or 0)
         end)
     else table.sort(names) end
-    for _,name in ipairs(names) do
+    local byName={}
+    for i,name in ipairs(names) do
         local short=name:match("^[^-]+")
         displayNames[name]=counts[short]==1 and short or name
         local p=r.players[name]
-        if #p.rolls==0 then
-            addLine(name,p.passed and "Passed" or "Choosing dice",nil)
-        end
+        local line={name=name,order=i,dice={},idle=p.passed and "Passed" or "Choosing dice"}
+        lines[i],byName[name]=line,line
         for batch,values in ipairs(p.rolls) do
-            local caption=batch==1 and "Initial roll" or ("Reroll "..(batch-1))
-            for first=1,#values,perLine do
-                local sub=caption.."  ·  "..#values..(#values==1 and " die" or " dice")
-                if first>1 then sub=caption.."  ·  dice "..first.."–"..math.min(#values,first+perLine-1) end
-                addLine(name,sub,values,batch,first)
-            end
+            addBatch(line,batch==1 and "Initial roll" or ("Reroll "..(batch-1)),values,batch)
         end
     end
     for i,scores in ipairs(r.ties) do
         for _,name in ipairs(names) do
-            if scores[name] then addLine(name,"Free tiebreak "..i,{scores[name]},"T"..i,1,true) end
+            if scores[name] then addBatch(byName[name],"Free tiebreak "..i,{scores[name]},"T"..i,true) end
         end
     end
+    rankRaiders(r)
     scroll(0)
 end
 
 local function drawRow(row,line)
+    row.raider=line
     row.name:SetText(displayNames[line.name])
-    row.subtitle:SetText(line.sub)
-    local playing=active and line.key==active
-    local hidden=line.key and waiting[line.key]
+    local start=diceOffset[line.name] or 0
+    local current=byKey[active]
+    local caption=current and current.name==line.name and current.caption or lastBatch[line.name]
+    local total=#line.dice
+    if total>perLine then
+        caption=(caption or "Dice").." · "..(start+1).."–"..math.min(start+perLine,total).." of "..total
+    end
+    row.subtitle:SetText(caption or (total>0 and "Waiting to roll" or line.idle))
+    visible(row.prevDice,total>perLine)
+    visible(row.nextDice,total>perLine)
+    enabled(row.prevDice,start>0)
+    enabled(row.nextDice,start+perLine<total)
     local best=shownBest[line.name]
-    row.best:SetText(best or (hidden and "…" or "—"))
+    row.best:SetText(best or (total>0 and "…" or "—"))
     for j,d in ipairs(row.dice) do
-        local value=line.values and line.values[line.first+j-1]
-        visible(d.face,value)
-        visible(d.number,value)
-        if value then
-            local progress=playing and math.max(0, math.min(1,(elapsed-(j-1)*.055)/.65)) or 1
+        local index=start+j
+        local die=line.dice[index]
+        visible(d.face,die)
+        visible(d.number,die)
+        if die then
+            local batch,value=die.batch,die.value
+            local playing=batch.key==active
+            local hidden=waiting[batch.key] and not playing
+            local progress=playing and math.max(0, math.min(1,(elapsed-(index-batch.start)*.055)/.65)) or 1
             local moving=playing and progress<1
             local angle=moving and math.sin(progress*13+j)*.67*(1-progress) or 0
             local shown=value
-            if moving then shown=(math.floor(elapsed*24)*17+j*23+line.first)%100+1
-            elseif hidden and not playing then shown="·" end
-            local tint=(moving or hidden and not playing) and muted or
-                ((value==best and not line.tie) and gold or mint)
+            if moving then shown=(math.floor(elapsed*24)*17+j*23+index)%100+1
+            elseif hidden then shown="·" end
+            local tint=(moving or hidden) and muted or ((value==best and not batch.tie) and gold or mint)
             d.face:SetVertexColor(unpack(tint))
             d.face:SetRotation(angle)
             d.number:SetText(shown)
@@ -351,23 +399,30 @@ paint=function()
     local v=state()
     local r=v and v.round
     for i,row in ipairs(slots) do
-        local line=lines[offset+i]
+        local line=lines[i==1 and 1 or offset+i]
         visible(row,line)
         if line then drawRow(row,line) end
     end
-    page:SetText(#lines>0 and string.format("%d–%d of %d rows",offset+1,math.min(offset+pageSize,#lines),#lines) or "")
+    page:SetText(#lines>0 and (#lines..(#lines==1 and " raider" or " raiders")) or "")
     if r and r.closed then
         if active or head<=#queued then status:SetText("Drop closed  ·  revealing dice")
         elseif r.winner then
             local suffix=#r.ties>0 and ("  ·  tiebreak "..r.ties[#r.ties][r.winner]) or ""
             status:SetText(displayNames[r.winner].." wins with "..r.players[r.winner].best..suffix)
         else status:SetText("Drop closed  ·  no rolls submitted") end
+    elseif r and lines[1] and shownBest[lines[1].name] then
+        local leader=lines[1].name
+        local best=shownBest[leader]
+        if lines[2] and shownBest[lines[2].name]==best then status:SetText("Tied for the lead at "..best)
+        else status:SetText(displayNames[leader].." leads with "..best) end
+    elseif r then status:SetText("Open for rolls  ·  highest d100 wins")
     end
 end
 
 replay=function()
     seen,waiting,queued,head,active={},{},{},1,nil
-    shownBest={}
+    shownBest,diceOffset,lastBatch={},{},{}
+    offset=0
     rebuild()
     paint()
 end
@@ -376,9 +431,13 @@ board:SetScript("OnUpdate",function(_,dt)
     if not active and head<=#queued then
         active,elapsed=queued[head],0
         head=head+1
+        local batch=byKey[active]
+        diceOffset[batch.name]=math.max(0,batch.finish-perLine)
         for i,line in ipairs(lines) do
-            if line.key==active then
-                if i<=offset or i>offset+pageSize then offset=math.min(i-1,math.max(0,#lines-pageSize)) end
+            if line.name==batch.name then
+                if i>1 and (i<=offset+1 or i>offset+pageSize) then
+                    offset=math.min(i-2,math.max(0,#lines-pageSize))
+                end
                 break
             end
         end
@@ -386,14 +445,12 @@ board:SetScript("OnUpdate",function(_,dt)
     if active then
         elapsed=elapsed+dt
         if elapsed>=1.03 then
-            local line=byKey[active]
-            if line and not line.tie then
-                for j=line.first,math.min(#line.values,line.first+perLine-1) do
-                    shownBest[line.name]=math.max(shownBest[line.name] or 0,line.values[j])
-                end
-            end
+            local batch=byKey[active]
+            if not batch.tie then shownBest[batch.name]=math.max(shownBest[batch.name] or 0,batch.best) end
+            lastBatch[batch.name]=batch.caption
             waiting[active],seen[active],active=nil,true,nil
             if head>#queued then queued,head={},1 end
+            rankRaiders(state().round)
         end
         paint()
     end
