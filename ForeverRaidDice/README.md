@@ -14,6 +14,16 @@ In a solo test, enter **1–40** in **Sim raiders**, then click **Add raiders** 
 
 For a quick solo demonstration with a preset item and two simulated raiders, use **/frd demo**.
 
+### Practice a raid from anywhere
+
+While solo, type **/frd test**. Choose **Molten Core** for red dice or **Blackwing Lair** for violet dice. **Auto** uses your current raid or selected guild-bank currency when available. You can shift-click an item and click **Confirm** for a quick roll, or click **Start test bank** with the item field empty to rehearse banking.
+
+1. Enter a count and click **Add raiders**. You and each simulated raider start with 10 practice dice.
+2. Click **Credit boss**, enter a boss name, and confirm. Each current raider earns one die. Use **Test ledger → Balances** to inspect a player's transactions or make a practice officer adjustment with a reason.
+3. Click **Open drop**, choose an item, and confirm. Simulated raiders roll and reroll using their remaining balances. Click **Finish drop**, then **Test ledger → Test history** to inspect the result. **Open drop** starts another roll with the same roster and balances.
+
+**Leave test**, reloading, or joining a group discards the solo bank. Practice credits, adjustments, and spending stay local to that session.
+
 ## Run a raid
 
 1. Everyone who wants the board or wants to spend dice installs the addon. Extract the zip into the Forever client's `Interface/AddOns` folder. The final path is `Interface/AddOns/ForeverRaidDice/ForeverRaidDice.toc`. Restart the client if it was running during installation.
@@ -22,6 +32,8 @@ For a quick solo demonstration with a preset item and two simulated raiders, use
 4. Click **Open drop**. With the loot window open, **Next loot item** cycles through its item links. You can also enter a name or use **/frd open** followed by a shift-clicked item link in chat. Open each copy of an item as a separate drop.
 5. Eligible players see the board open. Enter any whole number up to your balance, or choose **All**, then **Roll dice**. **Pass** keeps your balance. You can change a pass into a roll while the drop is open. Each additional submission costs the number of new dice selected. All your results stay on the board and your highest d100 counts.
 6. The banker clicks **Finish drop** once everyone is done. If the highest rolls tie, the banker generates free d100 tiebreaks among the tied players until one wins. These appear on the shared board. If everyone passed, the board closes without a winner. The loot master awards the item in game.
+
+In version 1.12, joining a party opens the waiting board. The leader clicks **Start bank**. Items at or above the group loot threshold in the banker's loot window, and items the banker receives a group-roll event for, are queued for review. Use **Next loot item** or **Skip item**, then **Confirm** to open one item for everyone. **Loot (n)** reopens pending items after the loot window closes. A drop from another player's personal bags can still be entered by item link. WoW handles the actual item distribution.
 
 ## Shared guild balances
 

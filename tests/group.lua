@@ -58,6 +58,8 @@ local function client(name,saved)
     loadLua("Rules.lua")
     loadLua("GuildBank.lua")
     loadLua("RaidDice.lua")
+    loadLua("SoloPractice.lua")
+    loadLua("PartyLoot.lua")
     loadLua("Raid.lua")
     clients[name.."-Realm"]={ns=ns,frame=frame,env=env,receiver=receiver}
     frame:OnEvent("PLAYER_LOGIN")
@@ -145,6 +147,36 @@ assert(not solo.addSimRaider() and solo.guildFunds==0 and #solo.guildHistory()==
 assert(solo.startTest("Fresh solo test") and next(solo.practice.round.players)==solo.me and not next(solo.practice.round.players,solo.me))
 solo.leaveTest()
 assert(not solo.addSimRaider())
+assert(solo.startSoloBank,"solo mode needs a start-bank action outside a raid")
+local before=#traffic
+assert(solo.startSoloBank(409))
+assert(solo.practice.raidName=="Molten Core" and not solo.practice.round)
+assert(solo.addSimRaider(2) and solo.creditTestBoss("Garr"))
+assert(not solo.creditTestBoss("Garr"))
+local ledger=solo.testLedger
+local sim="Sim Raider 01"
+assert(ledger.guildDirectory()[sim]==11 and solo.practice.wallet[solo.me]==11)
+assert(solo.openTestDrop("Fire ring") and solo.submitTest(2) and solo.submitTest(1))
+assert(solo.finishTest())
+local firstRound=solo.practice.round
+local balance=ledger.guildDirectory()[sim]
+assert(balance==solo.practice.wallet[sim] and balance<11)
+assert(ledger.adjustDice(sim,3,"Standby",ledger.guildScope,409))
+assert(solo.openTestDrop("Second fire ring") and solo.finishTest())
+local kinds={}
+for _,e in ipairs(ledger.guildHistory()) do
+    kinds[e.kind]=true
+    if e.label=="Fire ring" then assert(ledger.dropResult(e)==firstRound) end
+end
+assert(kinds.boss and kinds.roll and kinds.reroll and kinds.adjust and kinds.result)
+assert(#traffic==before and #solo.guildHistory()==0 and solo.guildFunds==0 and not next(solo.knownRaids()))
+solo.leaveTest()
+assert(solo.startTest("Dragon ring",469))
+assert(solo.practice.raidName=="Blackwing Lair" and solo.practice.wallet[solo.me]==10)
+assert(not ledger.guildDirectory()[sim])
+solo.leaveTest()
+assert(not host.startSoloBank(409) and not host.startTest("Spoofed raid",469))
+print("PASS anywhere raid selection, practice boss credits, roster carryover, ledger adjustments and archived drops; no guild or network writes")
 clients["Solo-Realm"]=nil
 print("PASS linked group test, solo test, duplicate selection, reroll, reconnect, winner and guild bank isolation")
 assert(host.start())
@@ -442,3 +474,52 @@ pump()
 assert(newHost.view.wallet[who]==0 and newHost.guildDirectory(469)[who]==1)
 assert(newHost.guildDirectory(0)[who]==1)
 print("PASS raid drop pinned through reload and zoning, late discovery and new leader across lockouts")
+
+clients,guilds,groups={},{},{}
+local standby,standbyFrame=client("Waiting")
+local banker,bankerFrame=client("Banker")
+local changes={}
+standby.refresh=function(change) if change then changes[#changes+1]=change end end
+groups.Waiting={"Banker","Waiting"}; groups.Banker=groups.Waiting
+standbyFrame:OnEvent("GROUP_ROSTER_UPDATE")
+assert(changes[#changes]=="waiting","joining a party must surface the idle board")
+bankerFrame:OnEvent("GROUP_ROSTER_UPDATE")
+standbyFrame:OnEvent("GROUP_ROSTER_UPDATE")
+local waitingCount=#changes
+standbyFrame:OnEvent("GROUP_ROSTER_UPDATE")
+assert(#changes==waitingCount)
+assert(banker.start())
+pump()
+assert(changes[waitingCount+1]=="waiting" and standby.view and not standby.view.round)
+local hostEnv=clients["Banker-Realm"].env
+local second="|Hitem:321:0|h[Second party drop]|h"
+hostEnv.GetNumLootItems=function() return 3 end
+hostEnv.LootSlotHasItem=function(i) return i~=1 end
+hostEnv.GetLootSlotLink=function(i) if i==2 then return item elseif i==3 then return second end end
+hostEnv.GetLootSlotInfo=function() return "icon","item",1,nil,3 end
+hostEnv.GetLootThreshold=function() return 2 end
+hostEnv.GetLootRollItemLink=function() return item end
+bankerFrame:OnEvent("LOOT_READY")
+bankerFrame:OnEvent("LOOT_OPENED")
+bankerFrame:OnEvent("START_LOOT_ROLL",47)
+bankerFrame:OnEvent("LOOT_CLOSED")
+assert(#banker.lootQueue==2 and not banker.view.round)
+assert(banker.openLoot(banker.lootQueue[1]))
+pump()
+assert(standby.view.round.item==item and changes[#changes]=="open" and #banker.lootQueue==1)
+assert(banker.finish() and banker.openLoot(banker.lootQueue[1]))
+pump()
+assert(standby.view.round.item==second and #banker.lootQueue==0)
+hostEnv.GetLootRollItemLink=function() end
+bankerFrame:OnEvent("START_LOOT_ROLL",48)
+assert(#banker.lootQueue==0)
+hostEnv.GetLootRollItemLink=function() return second end
+bankerFrame:OnUpdate(.1)
+bankerFrame:OnEvent("START_LOOT_ROLL",49)
+bankerFrame:OnEvent("START_LOOT_ROLL",50)
+assert(#banker.lootQueue==2,"one roll pairs with the earlier loot slot and both additional copies stay queued")
+groups.Banker={"Waiting","Banker"}
+groups.Waiting=groups.Banker
+bankerFrame:OnEvent("GROUP_ROSTER_UPDATE")
+assert(not banker.hosting and #banker.lootQueue==0)
+print("PASS party waiting transition, banker discovery, cached loot items, duplicate signals and confirmed party drops")

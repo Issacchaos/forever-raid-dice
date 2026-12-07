@@ -12,7 +12,7 @@ local function makePager(panel,ui,x,w,turn)
     end
 end
 
-local function createBalances(parent,ui)
+local function createBalances(parent,ui,data)
     local panel=CreateFrame("Frame",nil,parent)
     panel:SetPoint("TOPLEFT",0,-34)
     panel:SetSize(648,472)
@@ -63,8 +63,8 @@ local function createBalances(parent,ui)
         if not recipient then return end
         local n=tonumber(quantity:GetText():match("^%s*(%d+)%s*$") or "")
         if not n or n<1 then feedback:SetText("Enter a positive whole number of dice."); return end
-        if draftRaid~=ns.bankRaidId then dismiss(); return end
-        local ok,err=ns.adjustDice(recipient,n*sign,reason:GetText(),draftScope,draftRaid)
+        if draftRaid~=data.bankRaidId then dismiss(); return end
+        local ok,err=data.adjustDice(recipient,n*sign,reason:GetText(),draftScope,draftRaid)
         if not ok then feedback:SetText(err); return end
         dismiss()
         historyPage=1
@@ -76,12 +76,12 @@ local function createBalances(parent,ui)
     dialog:Hide()
     panel:SetScript("OnHide",dismiss)
     local adjust=ui.button(panel,"Adjust dice",524,36,112,function()
-        if not selected or not ns.canAdjustDice or not ns.canAdjustDice() then return end
-        recipient,draftScope,draftRaid=selected,ns.guildScope,ns.bankRaidId
+        if not selected or not data.canAdjustDice or not data.canAdjustDice() then return end
+        recipient,draftScope,draftRaid=selected,data.guildScope,data.bankRaidId
         heading:SetText("Adjust dice for "..recipient)
         quantity:SetText("")
         reason:SetText("")
-        local name=draftRaid and ns.knownRaids and ns.knownRaids()[draftRaid]
+        local name=draftRaid and data.knownRaids and data.knownRaids()[draftRaid]
         feedback:SetText(name and ("Adjusting "..name.." dice. Your character and reason will be recorded.")
             or "The player’s history will show your character and reason.")
         dialog:Show()
@@ -134,12 +134,12 @@ local function createBalances(parent,ui)
     local activityPager=makePager(panel,ui,249,383,function(by) historyPage=historyPage+by; draw() end)
 
     draw=function()
-        if not ns.guildDirectory then return end
-        if scope~=ns.guildScope then
-            scope,selected,memberPage,historyPage=ns.guildScope,nil,1,1
+        if not data.guildDirectory then return end
+        if scope~=data.guildScope then
+            scope,selected,memberPage,historyPage=data.guildScope,nil,1,1
             if search:GetText()~="" then search:SetText("") end
         end
-        local funds=ns.guildDirectory()
+        local funds=data.guildDirectory()
         local names={}
         local filter=search:GetText():lower()
         for name in pairs(funds) do
@@ -150,7 +150,7 @@ local function createBalances(parent,ui)
             return a<b
         end)
         if not selected or funds[selected]==nil or not selected:lower():find(filter,1,true) then
-            selected=(funds[ns.me] and ns.me:lower():find(filter,1,true)) and ns.me or names[1]
+            selected=(funds[data.me] and data.me:lower():find(filter,1,true)) and data.me or names[1]
             historyPage=1
             for i,name in ipairs(names) do
                 if name==selected then memberPage=math.ceil(i/memberCount); break end
@@ -169,19 +169,19 @@ local function createBalances(parent,ui)
                 ui.visible(row.selected,name==selected)
             end
         end
-        who:SetText(selected or (ns.guildName or "Guild Bank"))
-        local allowed=selected and ns.canAdjustDice and ns.canAdjustDice()
+        who:SetText(selected or (data.guildName or "Guild Bank"))
+        local allowed=selected and data.canAdjustDice and data.canAdjustDice()
         ui.visible(adjust,allowed)
-        if recipient and (not allowed or recipient~=selected or draftScope~=ns.guildScope or draftRaid~=ns.bankRaidId) then dismiss() end
+        if recipient and (not allowed or recipient~=selected or draftScope~=data.guildScope or draftRaid~=data.bankRaidId) then dismiss() end
         balance:SetText(selected and (funds[selected]..(funds[selected]==1 and " die" or " dice")) or "")
-        summary:SetText((ns.guildSyncing or ns.historySyncing) and "Syncing guild records…" or "Dice activity  ·  newest first")
+        summary:SetText((data.guildSyncing or data.historySyncing) and "Syncing guild records…" or "Dice activity  ·  newest first")
         local rows,remainder={},0
-        if selected then rows,remainder=ns.guildActivity(selected) end
+        if selected then rows,remainder=data.guildActivity(selected) end
         local rowCount=#rows+(remainder~=0 and 1 or 0)
         local total=math.max(1,math.ceil(rowCount/historyCount))
         historyPage=math.max(1,math.min(historyPage,total))
         activityPager(historyPage,total)
-        message:SetText(not ns.guildName and "Join a guild to view its dice bank." or
+        message:SetText(not data.guildName and "Join a guild to view its dice bank." or
             (not selected and "No matching characters." or "No recorded dice activity."))
         ui.visible(message,rowCount==0)
         for i,row in ipairs(activityRows) do
@@ -290,7 +290,7 @@ local function createDropDetails(parent,ui,back)
     return panel,display
 end
 
-local function createGuildHistory(parent,ui)
+local function createGuildHistory(parent,ui,data)
     local root=CreateFrame("Frame",nil,parent)
     root:SetPoint("TOPLEFT",0,-34)
     root:SetSize(648,472)
@@ -358,7 +358,7 @@ local function createGuildHistory(parent,ui)
                 selected=e
                 panel:Hide()
                 details:Show()
-                display(e,ns.dropResult(e),true)
+                display(e,data.dropResult(e),true)
             end
         end)
         row:SetScript("OnEnter",function(self)
@@ -372,7 +372,7 @@ local function createGuildHistory(parent,ui)
                 if e.actor then GameTooltip:AddLine("By "..e.actor,1,.8,.4) end
                 GameTooltip:AddLine((e.label:gsub("|","||")),1,1,1,true)
             end
-            if e.raidName then GameTooltip:AddLine(e.raidName.." dice",ns.raidColor(e.raidId)) end
+            if e.raidName then GameTooltip:AddLine(e.raidName.." dice",data.raidColor(e.raidId)) end
             GameTooltip:Show()
         end)
         row:SetScript("OnLeave",function() GameTooltip:Hide() end)
@@ -382,25 +382,25 @@ local function createGuildHistory(parent,ui)
     local count=ui.label(panel,12,433,394,26,12,ui.muted)
     local pager=makePager(panel,ui,439,195,function(by) page=page+by; draw() end)
     draw=function()
-        if scope~=ns.guildScope then scope=ns.guildScope; selected=nil; clear() end
+        if scope~=data.guildScope then scope=data.guildScope; selected=nil; clear() end
         ui.visible(panel,not selected)
         ui.visible(details,selected)
-        if selected then display(selected,ns.dropResult(selected)); return end
+        if selected then display(selected,data.dropResult(selected)); return end
         local a,b=officer:GetText(),player:GetText()
         local filtered=a:find("%S") or b:find("%S")
         ui.enabled(allButton,adjustmentsOnly)
         ui.enabled(adjustButton,not adjustmentsOnly)
         ui.enabled(clearButton,adjustmentsOnly or a~="" or b~="")
-        local entries=ns.guildHistory(a,b,adjustmentsOnly)
+        local entries=data.guildHistory(a,b,adjustmentsOnly)
         local pages=math.max(1,math.ceil(#entries/pageSize))
         page=math.max(1,math.min(page,pages))
         pager(page,pages)
         local onlyEdits=adjustmentsOnly or a:find("%S")
         local unit=onlyEdits and (#entries==1 and " adjustment" or " adjustments") or (#entries==1 and " entry" or " entries")
         local summary=#entries..unit
-        if ns.guildSyncing or ns.historySyncing then summary=summary.."  ·  syncing guild records…" end
+        if data.guildSyncing or data.historySyncing then summary=summary.."  ·  syncing guild records…" end
         count:SetText(summary)
-        empty:SetText(not ns.guildName and "Join a guild to view its history." or
+        empty:SetText(not data.guildName and "Join a guild to view its history." or
             (filtered and (onlyEdits and "No adjustments match these filters." or "No activity matches these filters.") or
             (adjustmentsOnly and "No officer adjustments recorded." or "No guild activity recorded.")))
         ui.visible(empty,#entries==0)
@@ -420,7 +420,7 @@ local function createGuildHistory(parent,ui)
                 row.when:SetText(date("%Y-%m-%d %H:%M",e.at))
                 local subject=e.kind=="adjust" and (e.label:gsub("|","||")) or e.label
                 row.subject:SetText(e.raidName and (e.raidName.."  ·  "..subject) or subject)
-                row.activityType:SetTextColor(unpack(e.raidId and {ns.raidColor(e.raidId)} or ui.white))
+                row.activityType:SetTextColor(unpack(e.raidId and {data.raidColor(e.raidId)} or ui.white))
             end
         end
     end
@@ -428,39 +428,40 @@ local function createGuildHistory(parent,ui)
     return root,draw
 end
 
-function ns.createBankTab(parent,ui)
+function ns.createBankTab(parent,ui,source)
+    local data=source or ns
     local root=CreateFrame("Frame",nil,parent)
     root:SetPoint("TOPLEFT",16,-73)
     root:SetSize(648,506)
-    local balances,drawBalances=createBalances(root,ui)
-    local history,drawHistory=createGuildHistory(root,ui)
+    local balances,drawBalances=createBalances(root,ui,data)
+    local history,drawHistory=createGuildHistory(root,ui,data)
     local showingHistory=false
     local choose
     local balancesTab=ui.button(root,"Balances",0,0,110,function() choose(false) end)
-    local historyTab=ui.button(root,"Guild history",116,0,130,function() choose(true) end)
+    local historyTab=ui.button(root,source and "Test history" or "Guild history",116,0,130,function() choose(true) end)
     local function cycle(dir)
-        local raids=ns.knownRaids()
+        local raids=data.knownRaids()
         local ids={0}
         for id in pairs(raids) do ids[#ids+1]=id end
         table.sort(ids)
-        local current=ns.bankRaidId or 0
+        local current=data.bankRaidId or 0
         for i,id in ipairs(ids) do
-            if id==current then ns.bankRaidId=ids[(i-1+dir)%#ids+1]; break end
+            if id==current then data.bankRaidId=ids[(i-1+dir)%#ids+1]; break end
         end
-        ns.refresh()
+        data.refresh()
     end
     local previous=ui.button(root,"‹",283,0,33,function() cycle(-1) end)
     local currency=ui.label(root,320,0,287,26,14,ui.mint,"CENTER")
     local following=ui.button(root,"›",612,0,33,function() cycle(1) end)
     local function draw()
-        local raids=ns.knownRaids and ns.knownRaids() or {}
+        local raids=data.knownRaids and data.knownRaids() or {}
         local available=not showingHistory and next(raids)~=nil
         ui.visible(previous,available)
         ui.visible(following,available)
         ui.visible(currency,available)
         if available then
-            currency:SetText((raids[ns.bankRaidId] or "General").." dice")
-            currency:SetTextColor(ns.raidColor(ns.bankRaidId))
+            currency:SetText((raids[data.bankRaidId] or "General").." dice")
+            currency:SetTextColor(data.raidColor(data.bankRaidId))
         end
         if showingHistory then drawHistory() else drawBalances() end
     end

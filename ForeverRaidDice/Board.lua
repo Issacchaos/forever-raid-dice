@@ -64,28 +64,42 @@ local walletLabel=label(board,464,18,153,28,18,mint,"RIGHT")
 button(board,"X",632,18,30,function() board:Hide() end)
 local rollPane=CreateFrame("Frame",nil,board)
 rollPane:SetAllPoints(board)
-local bankPane,drawBank=ns.createBankTab(board,{box=box,label=label,edit=edit,button=button,
-    enabled=enabled,visible=visible,gold=gold,mint=mint,white=white,muted=muted})
+local bankUI={box=box,label=label,edit=edit,button=button,
+    enabled=enabled,visible=visible,gold=gold,mint=mint,white=white,muted=muted}
+local bankPane,drawBank=ns.createBankTab(board,bankUI)
+local ledgerPane,drawLedger
+local function soloBank() return ns.practice and ns.practice.soloBook end
 local showingBank=false
 local selectTab
 local rollsTab=button(board,"Raid Rolls",201,18,98,function() selectTab(false) end)
 local bankTab=button(board,"Guild Bank",305,18,106,function() selectTab(true) end)
 selectTab=function(toBank)
     showingBank=toBank
-    if toBank and ns.bankRaidId==nil and ns.knownRaids then
+    if toBank and not soloBank() and ns.bankRaidId==nil and ns.knownRaids then
         local id=ns.view and ns.view.raidId or ns.currentRaid()
         if id and ns.knownRaids()[id] then ns.bankRaidId=id end
     end
     visible(rollPane,not toBank)
-    visible(bankPane,toBank)
+    visible(bankPane,toBank and not soloBank())
+    if ledgerPane then visible(ledgerPane,toBank and soloBank()) end
     enabled(rollsTab,toBank)
     enabled(bankTab,not toBank)
-    if toBank and ns.requestGuildRoster then ns.requestGuildRoster() end
+    if toBank and not soloBank() and ns.requestGuildRoster then ns.requestGuildRoster() end
     if ns.refresh then ns.refresh() end
 end
 enabled(rollsTab,false)
 function ns.refreshGuildTab()
-    if showingBank and board:IsShown() then drawBank() end
+    if not showingBank or not board:IsShown() then return end
+    if soloBank() then
+        if not ledgerPane then ledgerPane,drawLedger=ns.createBankTab(board,bankUI,ns.testLedger) end
+        bankPane:Hide()
+        ledgerPane:Show()
+        drawLedger()
+    else
+        if ledgerPane then ledgerPane:Hide() end
+        bankPane:Show()
+        drawBank()
+    end
 end
 box(rollPane,16,73,648,66,.08,.13,.145)
 box(rollPane,16,73,3,66,.33,.75,.65)
@@ -213,10 +227,21 @@ local finish=button(rollPane,"Finish drop",535,491,125,function()
 end)
 local controls=label(rollPane,23,552,86,26,11,muted)
 controls:SetText("BANKER")
-local host=button(rollPane,"Start bank",106,552,108,function() report(ns.start()) end)
 local dialog,showDialog
-local open=button(rollPane,"Open drop",222,552,105,function() showDialog("open") end)
-local credit=button(rollPane,"Credit boss",335,552,115,function() showDialog("boss") end)
+local currentLoot
+local host=button(rollPane,"Start bank",106,552,108,function()
+    if not IsInGroup() then showDialog("test") else report(ns.start()) end
+end)
+local open=button(rollPane,"Open drop",222,552,105,function() showDialog(soloBank() and "practiceDrop" or "open") end)
+local credit=button(rollPane,"Credit boss",335,552,115,function() showDialog(soloBank() and "practiceBoss" or "boss") end)
+local function previewLoot()
+    local entry=ns.lootQueue and ns.lootQueue[1]
+    if not entry then return end
+    showDialog("loot",entry.link)
+    currentLoot=entry
+end
+local lootButton=button(rollPane,"Loot",454,552,78,previewLoot)
+lootButton:Hide()
 local startDemo
 local demoButton=button(rollPane,"Test drop",535,552,125,function()
     if demo then demo=nil; ns.refresh("return")
@@ -234,7 +259,35 @@ box(dialog,1,1,468,140,.07,.105,.12)
 local prompt=label(dialog,17,8,438,27,15,gold)
 local input=edit(dialog,21,49,426)
 local mode,index
+local picker=CreateFrame("Frame",nil,dialog)
+picker:SetPoint("TOPLEFT",0,-140)
+picker:SetSize(470,83)
+picker:EnableMouse(true)
+box(picker,0,0,470,83,.37,.45,.44)
+box(picker,1,0,468,82,.07,.105,.12)
+label(picker,16,5,80,26,13,gold):SetText("Solo raid")
+local picked,choices=nil,{}
+local function pick(id)
+    picked=id
+    for key,b in pairs(choices) do enabled(b,key~=(id or 0)) end
+end
+choices[0]=button(picker,"Auto",99,5,66,function() pick(nil) end)
+choices[409]=button(picker,ns.testRaids[409],170,5,122,function() pick(409) end)
+choices[469]=button(picker,ns.testRaids[469],297,5,154,function() pick(469) end)
+button(picker,"Start test bank",299,44,152,function()
+    local ok,err=ns.startSoloBank(picked)
+    if ok then dialog:Hide() else prompt:SetText(err) end
+end)
+label(picker,16,43,275,28,12,muted):SetText("Start with a bank, or confirm an item above.")
 local nextLoot=button(dialog,"Next loot item",15,94,130,function()
+    if mode=="loot" then
+        if #ns.lootQueue>0 then
+            index=index%#ns.lootQueue+1
+            currentLoot=ns.lootQueue[index]
+            input:SetText(currentLoot.link)
+        end
+        return
+    end
     local items={}
     for i=1,GetNumLootItems() do
         local link=GetLootSlotLink(i)
@@ -244,11 +297,19 @@ local nextLoot=button(dialog,"Next loot item",15,94,130,function()
     index=index%#items+1
     input:SetText(items[index])
 end)
+local skipLoot=button(dialog,"Skip item",153,94,91,function()
+    ns.dismissLoot(currentLoot)
+    dialog:Hide()
+    ns.refresh("loot")
+end)
 local function confirm()
     local value=input:GetText():match("^%s*(.-)%s*$")
     if value=="" then return end
     local ok,err
-    if mode=="test" then ok,err=ns.startTest(value)
+    if mode=="loot" and currentLoot and value==currentLoot.link then ok,err=ns.openLoot(currentLoot)
+    elseif mode=="test" then ok,err=ns.startTest(value,picked)
+    elseif mode=="practiceDrop" then ok,err=ns.openTestDrop(value)
+    elseif mode=="practiceBoss" then ok,err=ns.creditTestBoss(value)
     elseif mode=="boss" then ok,err=ns.award(value) else ok,err=ns.open(value) end
     if ok then dialog:Hide() else prompt:SetText(err) end
 end
@@ -257,10 +318,16 @@ button(dialog,"Confirm",349,94,103,confirm)
 input:SetScript("OnEnterPressed",confirm)
 dialog:Hide()
 showDialog=function(action,link)
-    mode,index=action,0
-    prompt:SetText(action=="test" and "Test drop · Shift-click an item or enter its name" or
+    mode,index,currentLoot=action,action=="loot" and 1 or 0,nil
+    local isBoss=action=="boss" or action=="practiceBoss"
+    pick(nil)
+    visible(picker,action=="test" and not IsInGroup())
+    prompt:SetText((action=="test" or action=="practiceDrop") and "Test drop · Shift-click an item or enter its name" or
+        action=="practiceBoss" and "Practice bank · Enter the boss name to award one die each" or
+        action=="loot" and "Party loot · Confirm an item to open it for rolls" or
         action=="open" and "Open live drop · Shift-click an item or enter its name" or "Credit one die for this boss")
-    visible(nextLoot,action~="boss")
+    visible(nextLoot,not isBoss)
+    visible(skipLoot,action=="loot")
     input:SetText(link or "")
     dialog:Show()
     input:SetFocus()
@@ -268,6 +335,7 @@ end
 local function nextDropMode()
     local v=state()
     if demo or not ns.me or (v and v.round and not v.round.closed) then return end
+    if soloBank() then return "practiceDrop" end
     if ns.hosting and not ns.practice then return "open" end
     if not IsInGroup() or ns.me==ns.leader then return "test" end
 end
@@ -277,7 +345,7 @@ local function pickLinkedItem(link)
     local activeChat=ChatFrameUtil and ChatFrameUtil.GetActiveWindow or ChatEdit_GetActiveWindow
     if activeChat and activeChat() then return end
     if dialog:IsVisible() then
-        if mode~="boss" and input:GetText()~=link then input:SetText(link) end
+        if mode~="boss" and mode~="practiceBoss" and input:GetText()~=link then input:SetText(link) end
     else
         local action=nextDropMode()
         if action then showDialog(action,link) end
@@ -464,6 +532,12 @@ board:SetScript("OnUpdate",function(_,dt)
 end)
 
 function ns.refresh(change)
+    if change=="waiting" or change=="start" then
+        demo=nil
+        dialog:Hide()
+        if showingBank then selectTab(false) end
+        board:Show()
+    end
     if change=="open" or change=="testOpen" then
         demo=nil
         dialog:Hide()
@@ -473,7 +547,26 @@ function ns.refresh(change)
     end
     local v=state()
     local r=v and v.round
+    local lootCount=ns.lootQueue and #ns.lootQueue or 0
+    local mayPreview=ns.hosting and not ns.practice and not demo and (not r or r.closed) and lootCount>0
+    visible(lootButton,mayPreview)
+    if mayPreview then
+        lootButton:SetText("Loot ("..lootCount..")")
+        if (change=="loot" or change=="close") and not dialog:IsVisible() then
+            if showingBank then selectTab(false) end
+            board:Show()
+            previewLoot()
+        end
+    elseif mode=="loot" and dialog:IsVisible() and not ns.hosting then dialog:Hide() end
+    bankTab:SetText(soloBank() and "Test ledger" or "Guild Bank")
     if showingBank then
+        if soloBank() then
+            bankLabel:SetText("Practice ledger  ·  "..(ns.practice.raidName or "General").." dice")
+            walletLabel:SetTextColor(ns.raidColor(ns.practice.raidId))
+            walletLabel:SetText((ns.practice.wallet[ns.me] or 0).." dice saved")
+            ns.refreshGuildTab()
+            return
+        end
         local raid=ns.knownRaids and ns.knownRaids()[ns.bankRaidId]
         bankLabel:SetText((ns.guildName or "Guild Bank").."  ·  "..(raid or "General").." dice")
         walletLabel:SetTextColor(ns.raidColor(ns.bankRaidId))
@@ -496,22 +589,25 @@ function ns.refresh(change)
     walletLabel:SetText(funds..(funds==1 and " die saved" or " dice saved"))
     itemLabel:SetText(r and r.item or "Waiting for a drop")
     if not r then
-        status:SetText(v and "Bank open  ·  the leader can choose a drop" or "The group leader starts the bank")
+        status:SetText(v and "Bank open  ·  waiting for loot" or
+            (ns.me and ns.me==ns.leader and "Click Start bank to host party rolls" or "Waiting for the group leader to start the bank"))
     elseif not r.closed then status:SetText("Open for rolls  ·  highest d100 wins") end
     roll:SetText(mine and mine.best>0 and "Reroll" or "Roll dice")
     enabled(roll,canPlay and funds>0)
     enabled(max,canPlay and funds>0)
     enabled(pass,canPlay and mine.best==0 and not mine.passed)
     enabled(finish,(demo or practice and (not practice.route or ns.me==ns.leader) or not practice and ns.hosting) and r and not r.closed)
-    enabled(host,not practice and not demo and not ns.hosting and ns.me and ns.leader==ns.me)
-    enabled(open,not practice and not demo and ns.hosting and (not r or r.closed))
-    enabled(credit,not practice and not demo and ns.hosting)
-    local soloTest=practice and not practice.route and not r.closed
+    local canBank=not demo and (soloBank() or (not practice and ns.hosting))
+    enabled(host,not practice and not demo and not ns.hosting and ns.me and (not IsInGroup() or ns.leader==ns.me))
+    enabled(open,canBank and (not r or r.closed))
+    enabled(credit,canBank)
+    local soloTest=practice and not practice.route and (not r or not r.closed)
     visible(simLabel,soloTest)
     visible(simCount,soloTest)
     visible(addSim,soloTest)
     demoButton:SetText(demo and "Leave demo" or practice and "Leave test" or "Test drop")
     if pending then note:SetText("Waiting for the banker to confirm your selection…")
+    elseif soloBank() then note:SetText("Practice bank  ·  Credit a boss, open a drop, or view balances and history in Test ledger.")
     elseif practice then note:SetText("Test mode uses 10 practice dice per player. Guild balances and history stay separate.")
     elseif demo then note:SetText("Practice dice  ·  spend freely here. Your raid balance is separate.")
     elseif ns.guildSyncing then note:SetText("Syncing balances with online guildmates…")
@@ -557,9 +653,15 @@ SlashCmdList.FOREVERRAIDDICE=function(message)
         demo=nil
         selectTab(false)
         board:Show()
-        if cmd=="host" then report(ns.start())
+        if cmd=="host" and soloBank() then ns.refresh()
+        elseif cmd=="host" and not IsInGroup() then showDialog("test")
+        elseif cmd=="host" then report(ns.start())
         elseif cmd=="close" then
             if ns.practice then report(ns.finishTest()) else report(ns.finish()) end
+        elseif soloBank() then
+            if arg=="" then showDialog(cmd=="boss" and "practiceBoss" or "practiceDrop")
+            elseif cmd=="open" then report(ns.openTestDrop(arg))
+            else report(ns.creditTestBoss(arg)) end
         elseif arg=="" then showDialog(cmd)
         elseif cmd=="open" then report(ns.open(arg))
         else report(ns.award(arg)) end

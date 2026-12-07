@@ -41,6 +41,7 @@ hooksecurefunc=function(name,fn,method)
 end
 assert(loadfile("ForeverRaidDice/Rules.lua"))("ForeverRaidDice",ns)
 assert(loadfile("ForeverRaidDice/RaidDice.lua"))("ForeverRaidDice",ns)
+assert(loadfile("ForeverRaidDice/SoloPractice.lua"))("ForeverRaidDice",ns)
 assert(loadfile("ForeverRaidDice/BankTab.lua"))("ForeverRaidDice",ns)
 assert(loadfile("ForeverRaidDice/Board.lua"))("ForeverRaidDice",ns)
 SlashCmdList.FOREVERRAIDDICE("demo")
@@ -366,3 +367,39 @@ local first={ns.raidColor(409)}
 local other={ns.raidColor(469)}
 assert(first[1]~=other[1] or first[2]~=other[2] or first[3]~=other[3])
 print("PASS colored raid labels, current wallet and guild bank currency selection")
+
+ns.view,ns.hosting,ns.practice=nil,false,nil
+local picked
+ns.startSoloBank=function(id) picked=id; return true end
+SlashCmdList.FOREVERRAIDDICE("test")
+click("Blackwing Lair")
+click("Start test bank")
+assert(picked==469)
+SlashCmdList.FOREVERRAIDDICE("test")
+click("Molten Core")
+ns.startTest=function(value,id) chosen,picked=value,id; return true end
+hooks.HandleModifiedItemClick(loot)
+click("Confirm")
+assert(chosen==loot and picked==409)
+grouped=true
+SlashCmdList.FOREVERRAIDDICE("test")
+assert(not findText("Start test bank") and not findText("Blackwing Lair"))
+click("Cancel")
+print("PASS solo raid picker routes the selected currency to a bank or linked drop")
+
+frame:Hide()
+ns.refresh("waiting")
+assert(frame:IsShown() and findText("Waiting for a drop"))
+frame:Hide()
+ns.refresh("state")
+assert(not frame:IsShown(),"routine sync must respect a dismissed waiting board")
+ns.hosting=true
+ns.lootQueue={{link=loot},{link=linked}}
+local confirmed
+ns.openLoot=function(entry) confirmed=entry; return true end
+ns.refresh("loot")
+assert(frame:IsShown() and findText("Party loot · Confirm an item to open it for rolls"))
+click("Next loot item")
+click("Confirm")
+assert(confirmed==ns.lootQueue[2])
+print("PASS visible party waiting board and banker confirmation from cached loot choices")

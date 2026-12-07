@@ -8,6 +8,7 @@ local members, leader, bank, bankKey, snapshotDue, nextCheck = {}, nil, nil, nil
 local guild,raidBooks,guildRosterNames
 local practiceHost, practiceDue, dismissedTest, testSerial = nil,nil,nil,0
 local startingPracticeDice=10
+local previousRoute
 
 local function nameKey(name, realm)
     if not name then return end
@@ -44,7 +45,7 @@ end
 function ns.leaveTest()
     if not ns.practice then return end
     dismissedTest=ns.practice.key
-    if practiceHost then send("testEnd",{key=dismissedTest}) end
+    if practiceHost and ns.practice.route then send("testEnd",{key=dismissedTest}) end
     clearTest()
     refresh()
 end
@@ -67,15 +68,19 @@ local function roster()
         for i=1,GetNumGroupMembers()-1 do add("party"..i) end
     end
     ns.leader = leader
+    local route=channel()
+    local groupChanged=previousRoute~=route or previous~=leader
+    previousRoute=route
     if previous~=leader or (ns.practice and ns.practice.route~=channel()) then
         clearTest()
         dismissedTest=nil
         refresh()
     end
-    if previous ~= leader or not channel() then
+    if groupChanged or not route then
         bank, bankKey, ns.hosting, ns.view, ns.pending, snapshotDue = nil,nil,false,nil,nil,nil
         nextCheck = 0
-        refresh()
+        if groupChanged then ns.clearPartyLoot() end
+        refresh(groupChanged and route and "waiting" or nil)
     end
 end
 
@@ -90,44 +95,112 @@ local function eligible()
 end
 
 local function publishTest(change)
-    if channel() then practiceDue=practiceDue or GetTime()+0.15 end
+    if ns.practice.route then practiceDue=practiceDue or GetTime()+0.15 end
     refresh(change)
 end
 
-function ns.startTest(item)
+local function seedPlayer(test,name)
+    if test.soloBook then test.soloBook:adjust(name,startingPracticeDice,"Starting practice dice") end
+    test.wallet[name]=startingPracticeDice
+end
+
+local function newTest(raidId,soloOnly)
     roster()
-    if channel() and leader~=ns.me then return nil,"The group leader starts a shared test." end
+    local route=channel()
+    if route and (soloOnly or raidId) then return nil,"Choose a practice raid while solo." end
+    if route and leader~=ns.me then return nil,"The group leader starts a shared test." end
     if ns.view and ns.view.round and not ns.view.round.closed then return nil,"Finish the live drop before starting a test." end
-    if ns.practice and not ns.practice.round.closed then return nil,"Finish the current test first." end
-    if type(item)~="string" or not item:find("%S") then return nil,"Choose an item link or name." end
+    if ns.practice and ns.practice.round and not ns.practice.round.closed then return nil,"Finish the current test first." end
+    if raidId and not ns.testRaids[raidId] then return nil,"Choose a raid from the solo picker." end
     local test=rules.bank()
-    local players=eligible()
-    local round,err=rules.open(test,item,players)
-    if not round then return nil,err end
     testSerial=testSerial+1
     test.key=table.concat({"test",ns.me,time(),testSerial,math.random(1,999999)},"/")
-    test.route=channel()
+    test.route=route
     test.raidId,test.raidName=ns.currentRaid()
-    if not test.route and not test.raidId and raidBooks and raidBooks.names[ns.bankRaidId] then
+    if raidId then test.raidId,test.raidName=raidId,ns.testRaids[raidId]
+    elseif not route and not test.raidId and raidBooks and raidBooks.names[ns.bankRaidId] then
         test.raidId,test.raidName=ns.bankRaidId,raidBooks.names[ns.bankRaidId]
     end
-    for name in pairs(players) do test.wallet[name]=startingPracticeDice end
+    local players=eligible()
+    if not next(players) then return nil,"No eligible players for the test." end
+    if not route then ns.attachTestBook(test) end
+    for name in pairs(players) do seedPlayer(test,name) end
     ns.practice,practiceHost,ns.testPending=test,true,nil
+    return test
+end
+
+function ns.startSoloBank(raidId)
+    local test,err=newTest(raidId,true)
+    if not test then return nil,err end
     publishTest("testOpen")
     return true
+end
+
+local function testRoll(test,name,turn,count)
+    local round=test.round
+    local values,err=rules.play(test,round.id,name,turn,count,math.random)
+    if values and #values>0 and test.soloBook then
+        local kind=#round.players[name].rolls==1 and "roll" or "reroll"
+        test.soloBook:record({[name]= -#values},kind,round.item,round)
+    end
+    return values,err
+end
+
+local function simTurn(test,index)
+    local name=string.format("Sim Raider %02d",index)
+    local p=test.round.players[name]
+    p.simIndex=index
+    testRoll(test,name,p.turn,math.min(test.wallet[name],math.random(1,3)))
+    if test.wallet[name]>0 then testRoll(test,name,p.turn,math.min(test.wallet[name],math.random(1,2))) end
+end
+
+local function openTest(test,item)
+    local round,err=rules.open(test,item,test.wallet)
+    if not round then return nil,err end
+    if test.soloBook then test.soloBook:bindDrop(round) end
+    for index=1,test.simCount or 0 do simTurn(test,index) end
+    publishTest("testOpen")
+    return true
+end
+
+function ns.startTest(item,raidId)
+    if type(item)~="string" or not item:find("%S") then return nil,"Choose an item link or name." end
+    local test,err=newTest(raidId)
+    if not test then return nil,err end
+    return openTest(test,item)
+end
+
+function ns.openTestDrop(item)
+    local test=ns.practice
+    if not test or not test.soloBook or channel() then return nil,"Start a solo test bank first." end
+    return openTest(test,item)
+end
+
+function ns.creditTestBoss(boss)
+    local test=ns.practice
+    if not test or not test.soloBook or channel() then return nil,"Start a solo test bank first." end
+    local ok,err=rules.award(test,boss,test.wallet,time())
+    if ok then
+        local changes={}
+        for name in pairs(test.wallet) do changes[name]=1 end
+        test.soloBook:record(changes,"boss",boss)
+        refresh("testAward")
+    end
+    return ok,err
 end
 
 local function playTest(name,request)
     local test=ns.practice
     if not practiceHost or request.key~=test.key then return nil,"The test drop changed." end
-    local ok,err=rules.play(test,request.id,name,request.turn,request.count,math.random)
+    if not test.round or test.round.id~=request.id then return nil,"The test drop changed." end
+    local ok,err=testRoll(test,name,request.turn,request.count)
     if ok then publishTest("testPlayed") end
     return ok,err
 end
 
 function ns.addSimRaider(count)
     local test=ns.practice
-    if not practiceHost or not test or test.route or channel() or test.round.closed then
+    if not practiceHost or not test or test.route or channel() or (test.round and test.round.closed) then
         return nil,"Open a solo test to add a simulated raider."
     end
     if count==nil then count=1 end
@@ -138,12 +211,11 @@ function ns.addSimRaider(count)
     local first=(test.simCount or 0)+1
     for index=first,first+count-1 do
         local name=string.format("Sim Raider %02d",index)
-        local player=rules.newPlayer()
-        player.simIndex=index
-        round.players[name]=player
-        test.wallet[name]=startingPracticeDice
-        rules.play(test,round.id,name,player.turn,math.random(1,3),math.random)
-        rules.play(test,round.id,name,player.turn,math.random(1,2),math.random)
+        seedPlayer(test,name)
+        if round then
+            round.players[name]=rules.newPlayer()
+            simTurn(test,index)
+        end
     end
     test.simCount=first+count-1
     refresh("testPlayed")
@@ -152,7 +224,7 @@ end
 
 function ns.submitTest(count)
     local test=ns.practice
-    local p=test and test.round.players[ns.me]
+    local p=test and test.round and test.round.players[ns.me]
     if not p or test.round.closed then return nil,"No open test for this character." end
     if ns.testPending then return nil,"Waiting for the test roll." end
     if type(count)~="number" or count<0 or count~=math.floor(count) or count>test.wallet[ns.me] then
@@ -169,7 +241,10 @@ end
 function ns.finishTest()
     if not practiceHost then return nil,"Only the test leader can finish this drop." end
     local ok,err=rules.close(ns.practice,math.random)
-    if ok then publishTest("testClose") end
+    if ok then
+        if ns.practice.soloBook then ns.practice.soloBook:archiveDrop(ns.practice.round) end
+        publishTest("testClose")
+    end
     return ok,err
 end
 
@@ -240,6 +315,7 @@ local function refreshGuild()
     if not ns.me or not ForeverRaidDiceDB then return end
     local scope,name=guildIdentity("player")
     if scope==(guild and guild.scope) then return end
+    ns.clearPartyLoot()
     bank,bankKey,ns.hosting,ns.pending,ns.view,snapshotDue=nil,nil,false,nil,nil,nil
     guild,raidBooks,ns.guildName,ns.guildFunds,ns.guildSyncing,ns.historySyncing=nil,nil,name,nil,nil,nil
     ns.bankRaidId=nil
@@ -523,13 +599,13 @@ function ns:OnCommReceived(tag, bytes, distribution, sender)
     if not ok or type(data) ~= "table" then return end
     local test=ns.practice
     if kind=="testPlay" then
-        if practiceHost and test.key==data.key then
+        if practiceHost and test.route==distribution and test.key==data.key then
             local accepted,err=playTest(sender,data)
             if not accepted then send("testReject",{who=sender,key=data.key,turn=data.turn,message=err}) end
         end
         return
     elseif kind=="sync" and ns.me==leader then
-        if practiceHost and data.dismissed~=test.key and (data.testKey~=test.key or data.testRevision~=test.revision) then
+        if practiceHost and test.route==distribution and data.dismissed~=test.key and (data.testKey~=test.key or data.testRevision~=test.revision) then
             practiceDue=practiceDue or GetTime()+0.2
         elseif not test and data.testKey and data.testKey~=data.dismissed then send("testEnd",{key=data.testKey}) end
     end
@@ -539,7 +615,7 @@ function ns:OnCommReceived(tag, bytes, distribution, sender)
         local opened=not test or test.key~=data.key
         if not opened and data.revision<=test.revision then return end
         local p=data.round.players[ns.me]
-        local prior=test and test.round.players[ns.me]
+        local prior=test and test.round and test.round.players[ns.me]
         if opened or data.round.closed or not p or not prior or p.turn~=prior.turn then ns.testPending=nil end
         ns.practice=data
         refresh(opened and "testOpen" or "testPlayed")
@@ -581,7 +657,7 @@ function ns:OnCommReceived(tag, bytes, distribution, sender)
             local prior = old and old.round and old.round.players[ns.me]
             if opened or data.round.closed or not p or not prior or p.turn ~= prior.turn then ns.pending=nil end
         end
-        refresh(opened and "open" or "state")
+        refresh(opened and "open" or (not old and not data.round and not ns.practice and "waiting") or "state")
     elseif kind == "played" then
         local receipt=data.raidId and data.raidReceipt or data.receipt
         if guild and data.scope==guild.scope and type(receipt)=="table" and guildIdentity(members[sender])==guild.scope then
@@ -608,9 +684,10 @@ end
 events:SetScript("OnUpdate", function()
     if not ns.me then return end
     local now = GetTime()
+    if bank and not ns.practice and ns.retryPartyLoot(now) then refresh("loot") end
     if practiceHost and practiceDue and now>=practiceDue then
         practiceDue=nil
-        send("testState",ns.practice)
+        if ns.practice.route and ns.practice.route==channel() then send("testState",ns.practice) end
     elseif ns.testPending and now-ns.testPending>8 then
         ns.testPending=nil
         ns.notice("Test roll confirmation timed out. Refreshing the board.")
@@ -667,11 +744,13 @@ events:SetScript("OnEvent", function(_, event, ...)
             end
             publish("roster")
         end
+    elseif event=="LOOT_READY" or event=="LOOT_OPENED" or event=="LOOT_CLOSED" or event=="START_LOOT_ROLL" then
+        if bank and not ns.practice and channel() and UnitIsGroupLeader("player") and ns.partyLootEvent(event,...) then refresh("loot") end
     elseif bank then
         local encounter, boss, _, _, success = ...
         if event == "BOSS_KILL" or success == 1 then ns.award(boss, encounter) end
     end
 end)
-for _,event in ipairs({"PLAYER_LOGIN","PLAYER_GUILD_UPDATE","GUILD_ROSTER_UPDATE","PLAYER_ENTERING_WORLD","GROUP_ROSTER_UPDATE","ENCOUNTER_END","BOSS_KILL"}) do
+for _,event in ipairs({"PLAYER_LOGIN","PLAYER_GUILD_UPDATE","GUILD_ROSTER_UPDATE","PLAYER_ENTERING_WORLD","GROUP_ROSTER_UPDATE","ENCOUNTER_END","BOSS_KILL","LOOT_READY","LOOT_OPENED","LOOT_CLOSED","START_LOOT_ROLL"}) do
     events:RegisterEvent(event)
 end
