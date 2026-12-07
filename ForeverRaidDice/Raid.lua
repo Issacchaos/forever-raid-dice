@@ -33,6 +33,13 @@ local function channel()
     if IsInGroup() then return "PARTY" end
 end
 
+function ns.lootGate()
+    if ns.practice then return "Practice mode is active" end
+    if not channel() then return "You are outside a party or raid" end
+    if not UnitIsGroupLeader("player") then return "Waiting for the group leader ("..(leader or "unknown")..") to confirm loot" end
+    if not bank then return "Leader bank is inactive. Click Start bank" end
+end
+
 local function send(kind, data)
     local route = channel()
     if route then ns:SendCommMessage(prefix, serializer:Serialize(kind, data), route) end
@@ -79,7 +86,7 @@ local function roster()
     if groupChanged or not route then
         bank, bankKey, ns.hosting, ns.view, ns.pending, snapshotDue = nil,nil,false,nil,nil,nil
         nextCheck = 0
-        if groupChanged then ns.clearPartyLoot() end
+        if groupChanged then ns.clearPartyLoot("Group or leader changed") end
         refresh(groupChanged and route and "waiting" or nil)
     end
 end
@@ -315,7 +322,7 @@ local function refreshGuild()
     if not ns.me or not ForeverRaidDiceDB then return end
     local scope,name=guildIdentity("player")
     if scope==(guild and guild.scope) then return end
-    ns.clearPartyLoot()
+    ns.clearPartyLoot("Guild changed")
     bank,bankKey,ns.hosting,ns.pending,ns.view,snapshotDue=nil,nil,false,nil,nil,nil
     guild,raidBooks,ns.guildName,ns.guildFunds,ns.guildSyncing,ns.historySyncing=nil,nil,name,nil,nil,nil
     ns.bankRaidId=nil
@@ -657,6 +664,7 @@ function ns:OnCommReceived(tag, bytes, distribution, sender)
             local prior = old and old.round and old.round.players[ns.me]
             if opened or data.round.closed or not p or not prior or p.turn ~= prior.turn then ns.pending=nil end
         end
+        if opened then ns.lootTrace("Received %s from banker %s (%s).",data.round.item,sender,data.round.closed and "finished roll" or "open roll") end
         refresh(opened and "open" or (not old and not data.round and not ns.practice and "waiting") or "state")
     elseif kind == "played" then
         local receipt=data.raidId and data.raidReceipt or data.receipt
@@ -745,7 +753,9 @@ events:SetScript("OnEvent", function(_, event, ...)
             publish("roster")
         end
     elseif event=="LOOT_READY" or event=="LOOT_OPENED" or event=="LOOT_CLOSED" or event=="START_LOOT_ROLL" then
-        if bank and not ns.practice and channel() and UnitIsGroupLeader("player") and ns.partyLootEvent(event,...) then refresh("loot") end
+        local reason=ns.lootGate()
+        ns.traceLootEvent(event,(...),reason)
+        if not reason and ns.partyLootEvent(event,...) then refresh("loot") end
     elseif bank then
         local encounter, boss, _, _, success = ...
         if event == "BOSS_KILL" or success == 1 then ns.award(boss, encounter) end

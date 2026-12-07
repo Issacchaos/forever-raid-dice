@@ -239,6 +239,7 @@ local function previewLoot()
     if not entry then return end
     showDialog("loot",entry.link)
     currentLoot=entry
+    ns.lootTrace("Showing banker preview for %s.",entry.link)
 end
 local lootButton=button(rollPane,"Loot",454,552,78,previewLoot)
 lootButton:Hide()
@@ -298,6 +299,7 @@ local nextLoot=button(dialog,"Next loot item",15,94,130,function()
     input:SetText(items[index])
 end)
 local skipLoot=button(dialog,"Skip item",153,94,91,function()
+    if currentLoot then ns.lootTrace("Banker skipped %s.",currentLoot.link) end
     ns.dismissLoot(currentLoot)
     dialog:Hide()
     ns.refresh("loot")
@@ -556,7 +558,12 @@ function ns.refresh(change)
             if showingBank then selectTab(false) end
             board:Show()
             previewLoot()
+        elseif change=="loot" then
+            ns.lootTrace("Preview deferred because a dialog is already open. Use the Loot button to review queued items.")
         end
+    elseif change=="loot" and lootCount>0 then
+        if demo then ns.lootTrace("Preview deferred while the demo is active.")
+        elseif r and not r.closed then ns.lootTrace("Preview deferred until the active roll finishes.") end
     elseif mode=="loot" and dialog:IsVisible() and not ns.hosting then dialog:Hide() end
     bankTab:SetText(soloBank() and "Test ledger" or "Guild Bank")
     if showingBank then
@@ -642,7 +649,8 @@ SLASH_FOREVERRAIDDICE2="/raiddice"
 SlashCmdList.FOREVERRAIDDICE=function(message)
     local cmd,arg=message:match("^%s*(%S*)%s*(.-)%s*$")
     cmd=cmd:lower()
-    if cmd=="bank" then board:Show(); selectTab(true)
+    if cmd=="debug" then ns.debugCommand(arg)
+    elseif cmd=="bank" then board:Show(); selectTab(true)
     elseif cmd=="test" then
         demo=nil
         selectTab(false)
@@ -666,5 +674,5 @@ SlashCmdList.FOREVERRAIDDICE=function(message)
         elseif cmd=="open" then report(ns.open(arg))
         else report(ns.award(arg)) end
     elseif cmd=="" then visible(board,not board:IsShown())
-    else ns.notice("/frd, /frd bank, /frd test [item], /frd demo, /frd host, /frd boss <name>, /frd open <item>, /frd close") end
+    else ns.notice("/frd, /frd debug [on|off|status], /frd bank, /frd test [item], /frd demo, /frd host, /frd boss <name>, /frd open <item>, /frd close") end
 end

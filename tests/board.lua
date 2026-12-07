@@ -42,6 +42,7 @@ end
 assert(loadfile("ForeverRaidDice/Rules.lua"))("ForeverRaidDice",ns)
 assert(loadfile("ForeverRaidDice/RaidDice.lua"))("ForeverRaidDice",ns)
 assert(loadfile("ForeverRaidDice/SoloPractice.lua"))("ForeverRaidDice",ns)
+assert(loadfile("ForeverRaidDice/PartyLoot.lua"))("ForeverRaidDice",ns)
 assert(loadfile("ForeverRaidDice/BankTab.lua"))("ForeverRaidDice",ns)
 assert(loadfile("ForeverRaidDice/Board.lua"))("ForeverRaidDice",ns)
 SlashCmdList.FOREVERRAIDDICE("demo")
@@ -403,3 +404,21 @@ click("Next loot item")
 click("Confirm")
 assert(confirmed==ns.lootQueue[2])
 print("PASS visible party waiting board and banker confirmation from cached loot choices")
+
+local commandArg
+ns.debugCommand=function(arg) commandArg=arg end
+SlashCmdList.FOREVERRAIDDICE("debug status")
+assert(commandArg=="status","debug command must be reachable from chat")
+local traces={}
+ForeverRaidDiceDB={lootDebug=true}
+DEFAULT_CHAT_FRAME={AddMessage=function(_,line) traces[#traces+1]=line end}
+ns.refresh("loot")
+assert(table.concat(traces):find("Showing banker preview",1,true))
+ns.refresh("loot")
+assert(table.concat(traces):find("dialog is already open",1,true))
+click("Cancel")
+ns.view=live
+live.round.closed=false
+ns.refresh("loot")
+assert(table.concat(traces):find("active roll",1,true))
+print("PASS slash debug command and preview shown or deferred explanations")

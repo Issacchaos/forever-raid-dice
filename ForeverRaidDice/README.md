@@ -86,6 +86,7 @@ The group leader's addon generates the random results. Each client receives thos
 | Command | Action |
 | --- | --- |
 | `/frd` or `/raiddice` | Show or hide the board |
+| `/frd debug` | Toggle party loot diagnostics in your own chat. Use `/frd debug on`, `off`, or `status` for explicit control |
 | `/frd bank` | Open guild balances and character activity |
 | `/frd test [item link or name]` | Start a solo or group test, or open the item picker |
 | `/frd demo` | Play a solo practice drop |
@@ -93,5 +94,11 @@ The group leader's addon generates the random results. Each client receives thos
 | `/frd boss <boss name>` | Manually credit one boss |
 | `/frd open <item link or name>` | Open a drop for the eligible group |
 | `/frd close` | Finish rolling and resolve any ties |
+
+### Troubleshoot a missing party drop
+
+Type `/frd debug on` before opening the corpse. The banker sees the loot events, slot and group-roll decisions, and whether a preview opened or was deferred. Members see their own loot events and the roll received from the banker. Look for **Raid Dice debug** in your default chat window.
+
+Use `/frd debug status` to see your role, how many loot events your client observed while tracing, and how many items are queued. The count starts fresh on reload or when you turn tracing back on. The setting survives a reload. Type `/frd debug off` when you finish.
 
 Third-party communication libraries are included in `Libs`, along with the Ace3 license and the authors' notices.

@@ -523,3 +523,73 @@ groups.Waiting=groups.Banker
 bankerFrame:OnEvent("GROUP_ROSTER_UPDATE")
 assert(not banker.hosting and #banker.lootQueue==0)
 print("PASS party waiting transition, banker discovery, cached loot items, duplicate signals and confirmed party drops")
+
+do
+    clients,guilds,groups={},{},{}
+    local leader,frame=client("DebugLead")
+    local env=clients["DebugLead-Realm"].env
+    local messages={}
+    env.DEFAULT_CHAT_FRAME.AddMessage=function(_,s) messages[#messages+1]=s end
+    local function saw(s)
+        assert(table.concat(messages," "):find(s,1,true),"missing debug message: "..s)
+    end
+    frame:OnEvent("LOOT_READY")
+    assert(#messages==0,"loot diagnostics must default to off")
+    assert(leader.debugCommand,"the party loot debug toggle must be available")
+    leader.debugCommand("on")
+    frame:OnEvent("LOOT_OPENED")
+    saw("LOOT_OPENED"); saw("outside a party")
+    groups.DebugLead={"DebugLead","DebugMember"}; groups.DebugMember=groups.DebugLead
+    frame:OnEvent("GROUP_ROSTER_UPDATE")
+    frame:OnEvent("LOOT_READY")
+    saw("Start bank")
+    local member,memberFrame=client("DebugMember")
+    local other=clients["DebugMember-Realm"].env
+    local memberMessages={}
+    other.DEFAULT_CHAT_FRAME.AddMessage=function(_,s) memberMessages[#memberMessages+1]=s end
+    member.debugCommand("on")
+    memberFrame:OnEvent("LOOT_READY")
+    assert(table.concat(memberMessages):find("DebugLead",1,true))
+    assert(leader.start())
+    env.GetNumLootItems=function() return 3 end
+    env.GetLootSlotLink=function(slot) return slot==1 and item or slot==2 and second end
+    env.GetLootSlotInfo=function(slot) return nil,nil,nil,nil,slot==2 and 1 or 3 end
+    env.GetLootThreshold=function() return 2 end
+    env.GetLootRollItemLink=function(id) if id==7 then return item end end
+    frame:OnEvent("LOOT_READY")
+    frame:OnEvent("LOOT_OPENED")
+    frame:OnEvent("START_LOOT_ROLL",7)
+    frame:OnEvent("START_LOOT_ROLL",8)
+    clock=clock+3; frame:OnUpdate(3)
+    frame:OnEvent("LOOT_CLOSED")
+    saw("Queued"); saw("quality 1 below threshold 2"); saw("already seen")
+    saw("matched"); saw("Slot 3"); saw("timed out"); saw("roll 8"); saw("LOOT_CLOSED")
+    assert(#leader.lootQueue==1)
+    assert(leader.openLoot(leader.lootQueue[1]))
+    pump()
+    assert(member.view.round.item==item and table.concat(memberMessages):find(item,1,true))
+    messages={}
+    env.GetNumLootItems=function() return 1 end
+    env.GetLootSlotLink=function() end
+    frame:OnEvent("LOOT_READY")
+    env.GetLootSlotLink=function() return second end
+    env.GetLootSlotInfo=function() return nil,nil,nil,nil,0 end
+    clock=clock+.2; frame:OnUpdate(.2)
+    saw("quality 0 below threshold 2")
+    env.GetLootSlotLink=function() end
+    frame:OnEvent("LOOT_READY")
+    env.GetLootSlotLink=function() return second end
+    frame:OnEvent("LOOT_OPENED"); frame:OnEvent("LOOT_CLOSED")
+    assert(not table.concat(messages):find("closed before",1,true),"resolved slots must clear pending retries")
+    local saved=env.ForeverRaidDiceDB
+    leader,frame=client("DebugLead",saved)
+    env=clients["DebugLead-Realm"].env
+    env.DEFAULT_CHAT_FRAME.AddMessage=function(_,s) messages[#messages+1]=s end
+    messages={}
+    frame:OnEvent("LOOT_READY"); saw("LOOT_READY")
+    leader.debugCommand("")
+    messages={}
+    frame:OnEvent("LOOT_READY")
+    assert(#messages==0,"disabling debug must silence later events")
+end
+print("PASS local loot debug toggle, persistence, role gates, slot filters, duplicate signals, retries and member receipt")
